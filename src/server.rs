@@ -38,7 +38,7 @@ fn tools(reg: &Registry) -> Vec<Tool> {
         ),
         tool(
             "skills_read",
-            "Read a Markdown file by full skill://skillhub/ URI. Pass linked URIs verbatim, including any ../ segments.",
+            "Read Markdown by full skill://skillhub/ URI. Physical documents include local root and file paths. Pass linked URIs verbatim, including any ../ segments.",
             uri,
         ),
         tool(
@@ -188,7 +188,7 @@ impl Store {
                 .iter()
                 .find(|s| s.id == alias)
                 .ok_or("Unknown skill")?;
-            s.read(self, path).ok_or_else(|| {
+            crate::sync::read_document(self, s, path, true).ok_or_else(|| {
                 "File unavailable. The skill must be local or already published.".into()
             })
         };

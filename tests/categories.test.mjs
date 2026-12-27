@@ -11,6 +11,15 @@ const binary = process.platform === 'win32' ? 'skill-hub.exe' : 'skill-hub';
 const legacy='2025-11-25', modern='2026-07-28';
 const info={name:'catalog-test',version:'1'};
 
+function physical(text,root,file){
+  const [base,doc]=text.split('\n');
+  assert.equal(base.trimEnd(),'Local root: '+root.replaceAll('\\','/'));
+  assert.equal(doc,'Local file: '+file.replaceAll('\\','/'));
+  const separator='\n\n---\n\n';
+  assert.ok(text.includes(separator));
+  return text.slice(text.indexOf(separator)+separator.length);
+}
+
 async function server(t,settings,{occupied=false,custom=false,gui=false,legacyYaml=false}={}) {
   await mkdir('.tmp',{recursive:true});
   const dir=await mkdtemp(resolve('.tmp/categories-'));
@@ -128,7 +137,7 @@ test('custom profile isolates publications and preserves a byte-exact settings b
   const file=join(s.profile,'published','skillhub','demo');
   await mkdir(file,{recursive:true});
   await writeFile(join(file,'SKILL.md'),'Custom profile');
-  assert.equal((await s.call('skills_read',{uri:'skill://skillhub/demo/SKILL.md'})),'Custom profile');
+  assert.equal(physical(await s.call('skills_read',{uri:'skill://skillhub/demo/SKILL.md'}),file,join(file,'SKILL.md')),'Custom profile');
   assert.equal(await readFile(join(s.dir,'backup','skill-hub.json'),'utf8'),await readFile(s.config,'utf8'));
   assert.ok(!(await readdir(s.dir)).includes('data'));
 });
@@ -153,6 +162,7 @@ test('standalone defaults, summary, full category and local URI',async t=>{
   assert.ok(!list.some(t=>['skills_category','skills_documents'].includes(t.name)));
   assert.match(list.find(t=>t.name==='skills_for_documents').description,/Discover skills and user preferences.*PDFs/);
   const docs=await call('skills_for_documents');
+  assert.doesNotMatch(summary+docs,/Local (root|file):/);
   assert.match(docs,/Choose a document workflow/);
   assert.match(docs,/wordcraft\/SKILL.md\) \[High\] Edit Word/);
   assert.equal(await call('skills_catalog',{category:'documents'}),docs);
@@ -243,9 +253,10 @@ test('Markdown links stay inside the source across nested and unregistered sibli
   await writeFile(join(pkg,'other','two words.md'),'[Back](../app/index.md)');
   const read=path=>call('skills_read',{uri:'skill://skillhub/demo/'+path});
   const rendered=await read('SKILL.md');
-  assert.equal(rendered,source.replace('rules/first.md','skill://skillhub/demo/rules/first.md'));
-  assert.equal(await read('rules/first.md'),'[**Other**](skill://skillhub/demo/../other/two%20words.md#part "See this")');
-  assert.equal(await read('../other/two%20words.md#part'),'[Back](skill://skillhub/demo/SKILL.md)');
+  const base=join(pkg,'app');
+  assert.equal(physical(rendered,base,entry),source.replace('rules/first.md','skill://skillhub/demo/rules/first.md'));
+  assert.equal(physical(await read('rules/first.md'),base,join(base,'rules','first.md')),'[**Other**](skill://skillhub/demo/../other/two%20words.md#part "See this")');
+  assert.equal(physical(await read('../other/two%20words.md#part'),base,join(pkg,'other','two words.md')),'[Back](skill://skillhub/demo/SKILL.md)');
   assert.equal(await readFile(entry,'utf8'),source);
   await writeFile(join(pkg,'..','outside.md'),'Not part of this source');
   for(const path of ['../../outside.md','%2e%2e/%2e%2e/outside.md','@source/app/index.md']){
@@ -275,7 +286,8 @@ test('agent instructions give executable examples without dynamic category tools
   assert.equal(results.length,3);
   assert.match(results[0],/Document preferences/);
   assert.equal(results[1],results[0]);
-  assert.equal(results[2],'WordCraft guide');
+  const root=join(dir,'skills','demo');
+  assert.equal(physical(results[2],root,join(root,'SKILL.md')),'WordCraft guide');
 });
 
 test('agent files use literal paths, preserve user text and drop missing registrations',async t=>{

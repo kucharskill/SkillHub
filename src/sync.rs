@@ -1,5 +1,6 @@
 mod checkout;
 mod markdown;
+mod publication;
 use crate::{
     profile::{lock_file, read_json, write_json},
     registry::{Skill, valid_path},
@@ -19,7 +20,14 @@ use std::{
 #[derive(Default, Serialize, Deserialize, PartialEq)]
 struct Snapshot {
     entries: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     files: BTreeMap<String, String>,
+    #[serde(default)]
+    generation: Option<String>,
+    #[serde(default)]
+    digest: String,
+    #[serde(default)]
+    templates: BTreeSet<String>,
 }
 fn key(source: &str) -> String {
     format!("{:x}", Sha256::digest(source))
@@ -112,6 +120,7 @@ fn snapshot(root: &Path, skills: &[&Skill]) -> io::Result<Snapshot> {
             && !out.entries.values().any(|entry| entry == &file);
         if template {
             candidate.set_extension("blade.php");
+            out.templates.insert(file.clone());
         }
         let path = candidate
             .canonicalize()
@@ -139,6 +148,23 @@ fn snapshot(root: &Path, skills: &[&Skill]) -> io::Result<Snapshot> {
     Ok(out)
 }
 pub fn document(store: &Store, s: &Skill, path: &str) -> Option<String> {
+    read_document(store, s, path, false)
+}
+
+fn display_path(path: &Path) -> String {
+    let text = path.to_string_lossy();
+    #[cfg(windows)]
+    {
+        if let Some(unc) = text.strip_prefix(r"\\?\UNC\") {
+            return format!("//{}", unc.replace('\\', "/"));
+        }
+        text.trim_start_matches(r"\\?\").replace('\\', "/")
+    }
+    #[cfg(not(windows))]
+    text.into_owned()
+}
+
+pub fn read_document(store: &Store, s: &Skill, path: &str, location: bool) -> Option<String> {
     let raw = path.split(['?', '#']).next()?;
     let decoded = percent_encoding::percent_decode_str(raw)
         .decode_utf8()
@@ -154,44 +180,76 @@ pub fn document(store: &Store, s: &Skill, path: &str) -> Option<String> {
             resolve(entry, path)
         }
     };
-    if !s.source.starts_with("./") && published(store, &s.source).exists() {
-        let snap: Snapshot = read_json(&published(store, &s.source)).ok()?;
+    let dest = published(store, &s.source);
+    let snap = if !s.source.starts_with("./") && dest.try_exists().ok()? {
+        Some(read_json::<Snapshot>(&dest).ok()?)
+    } else {
+        None
+    };
+    let (root, entry) = if let Some(snap) = &snap {
         let entry = snap.entries.get(&s.id)?;
         if entry != s.entry.as_deref().unwrap_or("SKILL.md") && Some(entry) != s.fallback.as_ref() {
             return None;
         }
-        let file = locate(entry)?;
-        return Some(markdown::render(
-            &s.id,
-            entry,
-            &file,
-            snap.files.get(&file)?,
-            |dest| snap.files.contains_key(dest),
-        ));
-    }
-    let (root, legacy) = s.root(store)?;
+        if snap.generation.is_none() {
+            // Previous releases stored only Markdown. Keep it readable until a full sync succeeds.
+            let file = locate(entry)?;
+            return Some(markdown::render(
+                &s.id,
+                entry,
+                &file,
+                snap.files.get(&file)?,
+                |dest| snap.files.contains_key(dest),
+            ));
+        }
+        (
+            publication::folder(&dest, snap)?.canonicalize().ok()?,
+            entry.as_str(),
+        )
+    } else {
+        let (root, legacy) = s.root(store)?;
+        let mut entry = if legacy {
+            "SKILL.md"
+        } else {
+            s.entry.as_deref().unwrap_or("SKILL.md")
+        };
+        if !legacy
+            && !root.join(entry).is_file()
+            && let Some(f) = &s.fallback
+        {
+            entry = f
+        }
+        (root, entry)
+    };
+    let template = |file: &str| snap.as_ref().is_some_and(|s| s.templates.contains(file));
     let checked = |file: &str| {
-        root.join(file)
-            .canonicalize()
+        let mut path = root.join(file);
+        if template(file) {
+            path.set_extension("blade.php");
+        }
+        path.canonicalize()
             .ok()
             .filter(|p| p.starts_with(&root) && p.is_file())
     };
-    let mut entry = if legacy {
-        "SKILL.md"
-    } else {
-        s.entry.as_deref().unwrap_or("SKILL.md")
-    };
-    if !legacy
-        && checked(entry).is_none()
-        && let Some(f) = &s.fallback
-    {
-        entry = f
-    }
     let file = locate(entry)?;
-    let md = fs::read_to_string(checked(&file)?).ok()?;
-    Some(markdown::render(&s.id, entry, &file, &md, |dest| {
-        checked(dest).is_some()
-    }))
+    let physical = checked(&file)?;
+    let mut md = fs::read_to_string(&physical).ok()?;
+    if template(&file) {
+        md.insert_str(
+            0,
+            "> Laravel Boost Blade template (unrendered). Check version conditions before use.\n\n",
+        )
+    }
+    let rendered = markdown::render(&s.id, entry, &file, &md, |dest| checked(dest).is_some());
+    if !location {
+        return Some(rendered);
+    }
+    let base = checked(entry)?;
+    let local = display_path(base.parent()?);
+    let document = display_path(&physical);
+    Some(format!(
+        "Local root: {local}  \nLocal file: {document}\n\nResolve skill scripts and assets against the local root. Use skills_read for skill:// URIs.\n\n---\n\n{rendered}"
+    ))
 }
 
 fn sync_source(
@@ -229,12 +287,7 @@ fn sync_source(
     fs::create_dir_all(dest.parent().unwrap())?;
     write_json(&stamp, &true)?;
     let root = checkout::checkout(&dir, source)?;
-    let next = snapshot(&root, skills)?;
-    if read_json::<Snapshot>(&dest).is_ok_and(|old| old == next) {
-        return Ok("unchanged");
-    }
-    write_json(&dest, &next)?;
-    Ok("published")
+    publication::publish(&dest, &root, skills)
 }
 impl Store {
     pub fn update(&self, args: Value, auto: bool) -> Result<Value, String> {
@@ -314,6 +367,56 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn full_copy_survives_checkout_loss_and_script_only_updates() {
+        fs::create_dir_all(".tmp").unwrap();
+        let temp = tempfile::tempdir_in(".tmp").unwrap();
+        let store = Store {
+            base: temp.path().into(),
+            data: temp.path().join("data"),
+        };
+        let skill: Skill = serde_json::from_value(
+            json!({"source":"npm:fixture","id":"forms","entry":"forms/SKILL.md","category":"demo"}),
+        )
+        .unwrap();
+        let incoming = tempfile::tempdir_in(temp.path()).unwrap();
+        let root = incoming.path();
+        let script = "forms/scripts/fill.py";
+        let template = "templates/blank.bin";
+        for dir in ["forms/scripts", "templates", "empty", ".git"] {
+            fs::create_dir_all(root.join(dir)).unwrap()
+        }
+        fs::write(root.join(".git/config"), "private").unwrap();
+        fs::write(root.join("forms/SKILL.md"), "Guide").unwrap();
+        fs::write(root.join(script), "v1").unwrap();
+        fs::write(root.join(template), [0, 255, 1]).unwrap();
+        let dest = published(&store, &skill.source);
+        let publish = || publication::publish(&dest, root, &[&skill]);
+        let active = || publication::folder(&dest, &read_json(&dest).unwrap()).unwrap();
+        assert_eq!(publish().unwrap(), "published");
+        let first = active();
+        assert!(first.join("empty").is_dir());
+        assert!(!first.join(".git").exists());
+        assert_eq!(publish().unwrap(), "unchanged");
+        assert_eq!(active(), first);
+        fs::write(root.join(script), "v2").unwrap();
+        assert_eq!(publish().unwrap(), "published");
+        let second = active();
+        assert_ne!(first, second);
+        assert_eq!(fs::read_to_string(first.join(script)).unwrap(), "v1");
+        fs::write(root.join("forms/SKILL.md"), "[broken](missing.md)").unwrap();
+        assert!(publish().is_err());
+        assert_eq!(active(), second);
+        incoming.close().unwrap();
+        assert_eq!(fs::read_to_string(second.join(script)).unwrap(), "v2");
+        assert_eq!(fs::read(second.join(template)).unwrap(), [0, 255, 1]);
+        assert_eq!(document(&store, &skill, "SKILL.md").unwrap(), "Guide");
+        assert!(
+            read_document(&store, &skill, "SKILL.md", true)
+                .unwrap()
+                .contains("Local root: ")
+        );
+    }
     #[test]
     fn verify_before_publishing_and_preserve_previous_snapshot() {
         fs::create_dir_all(".tmp").unwrap();

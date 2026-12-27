@@ -56,7 +56,11 @@ Use a system Git installation for HTTPS repositories (optional `#ref`). For `npm
 
 Automatic checks start in the background and run at most once per 24 hours per remote source. Set `SKILLHUB_DISABLE_AUTO_SYNC=1` to skip automatic source checks. Call `update` with `{}` to force a check, `{"skill":"wordcraft"}` for one source or `{"category":"documents"}` for a category. Each distinct source is checked once per call, including all aliases sharing it. The result summarizes updates and identifies any failed sources by alias.
 
-The working copies under `%TEMP%/skillhub/sources` can be rebuilt. Skill Hub checks each entry, its configured fallback if needed, and relative Markdown links before replacing a source snapshot in the profile. A failed check keeps the last working snapshot. Local skills are read directly. Some Laravel Boost rules are available only as Blade templates. Skill Hub labels these and returns their text without rendering them.
+Skill Hub keeps a full copy of each remote package in the profile, including scripts, templates and binary assets. All aliases for the same source share this copy. Clearing `%TEMP%/skillhub/sources` removes only the working checkout. Skill Hub excludes Git metadata and rejects symbolic links, junctions and special files. It verifies the copy, entry points, fallbacks and relative Markdown links before switching versions. Failed checks leave the working version active. Older versions stay on disk so paths already returned to clients continue to work.
+
+Both `skills_read` and `skills_catalog({"skill":"wordcraft"})` return the same Markdown. For physical files, `Local root` is the directory of the skill entry point and `Local file` is the absolute path of the requested document. A linked document can be outside the entry directory within the same package. Virtual categories have no local paths. Paths refer to the server's filesystem. Save the URI for future use and read it again after updates to get the current path. Skill Hub does not execute skill scripts.
+
+After upgrading from a Markdown-only snapshot, call `update` once or wait for the next successful sync to get the complete files and paths. Local skills are read directly. Some Laravel Boost rules are available only as Blade templates. Skill Hub labels these and returns their text without rendering them.
 
 ## Keep a short catalog in agent instructions
 
