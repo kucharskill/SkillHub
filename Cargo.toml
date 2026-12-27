@@ -8,6 +8,10 @@ publish = false
 # Keep the imported launcher testable without running its updater or opening its profile.
 autobins = false
 
+[[bin]]
+name = "skill-hub"
+path = "src/server.rs"
+
 [[test]]
 name = "launcher_baseline"
 path = "src/main.rs"
@@ -17,7 +21,10 @@ async-trait = "0.1"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 jiff = { version = "1.1", default-features = false, features = ["std"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "native-tls"] }
-rmcp = { version = "3.12.1", default-features = false, features = ["base64", "client", "server", "transport-streamable-http-server", "transport-streamable-http-client-reqwest"] }
+rmcp = { version = "3.12.1", default-features = false, features = ["base64", "client", "server", "transport-io", "transport-streamable-http-server", "transport-streamable-http-client-reqwest"] }
+schemars = "1"
+serde_yaml_ng = "0.10"
+tempfile = "3"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 sha2 = "0.10"
