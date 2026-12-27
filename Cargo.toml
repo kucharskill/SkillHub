@@ -1,10 +1,16 @@
 [package]
-name = "mcphub-launcher"
+name = "skill-hub"
 version = "0.1.0"
 edition = "2024"
-description = "Local MCPHub launcher and Streamable HTTP gateway"
+description = "Shared skill catalog for MCP clients"
 license = "MIT"
-repository = "https://github.com/kucharskill/MCPHubLauncher"
+publish = false
+# Keep the imported launcher testable without running its updater or opening its profile.
+autobins = false
+
+[[test]]
+name = "launcher_baseline"
+path = "src/main.rs"
 
 [dependencies]
 async-trait = "0.1"
