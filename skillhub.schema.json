@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Skill Hub catalog",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["categories", "skills"],
+  "properties": {
+    "categories": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "$ref": "#/$defs/id" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "description"],
+        "properties": {
+          "name": { "$ref": "#/$defs/text" },
+          "description": { "$ref": "#/$defs/text" },
+          "markdown": { "$ref": "#/$defs/markdown" },
+          "tool": {
+            "type": "boolean",
+            "description": "Expose the category as a dedicated MCP tool.",
+            "default": false
+          }
+        }
+      }
+    },
+    "skills": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "source", "category"],
+        "properties": {
+          "id": { "$ref": "#/$defs/id", "description": "Unique catalog alias used in the skill URI." },
+          "source": {
+            "$ref": "#/$defs/text",
+            "description": "Git URL, npm:package, composer:vendor/package or local directory."
+          },
+          "entry": { "$ref": "#/$defs/markdown", "default": "SKILL.md" },
+          "fallback": { "$ref": "#/$defs/markdown", "description": "Alternate entry if the configured file is missing." },
+          "category": { "$ref": "#/$defs/id" },
+          "description": { "$ref": "#/$defs/text" },
+          "category_description": { "$ref": "#/$defs/text" },
+          "priority": { "enum": ["high", "medium", "low"], "default": "medium" },
+          "hidden": { "type": "boolean", "default": false }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+    "text": { "type": "string", "pattern": "\\S" },
+    "markdown": {
+      "type": "string",
+      "description": "Relative Markdown path with forward slashes.",
+      "pattern": "^(?!(?:.*/)?\\.\\.?(?:/|$))(?:[^/:\\\\]+/)*[^/:\\\\]+\\.[mM][dD]$"
+    }
+  }
+}
