@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 description = "Shared skill catalog for MCP clients"
 license = "MIT"
+repository = "https://github.com/kucharskill/SkillHub"
 publish = false
 autobins = false
 

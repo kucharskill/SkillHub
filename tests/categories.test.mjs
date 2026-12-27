@@ -11,11 +11,11 @@ const binary = process.platform === 'win32' ? 'skill-hub.exe' : 'skill-hub';
 const legacy='2025-11-25', modern='2026-07-28';
 const info={name:'catalog-test',version:'1'};
 
-async function server(t,yaml,{occupied=false,custom=false,gui=false}={}) {
+async function server(t,settings,{occupied=false,custom=false,gui=false,legacyYaml=false}={}) {
   await mkdir('.tmp',{recursive:true});
   const dir=await mkdtemp(resolve('.tmp/categories-'));
   const exe=join(dir,binary);
-  const config=join(dir,'skillhub.yaml');
+  const config=join(dir,'skill-hub.json');
   const profile=join(dir,custom?'custom-profile':'data');
   const env={...process.env,TEMP:dir,TMP:dir,TMPDIR:dir,SKILLHUB_LOG:'summary'};
   let child, closed, blocker, url, token, seq=0, stderr='';
@@ -29,7 +29,8 @@ async function server(t,yaml,{occupied=false,custom=false,gui=false}={}) {
     await rm(dir,{recursive:true,force:true,maxRetries:4});
   });
   await copyFile(process.env.SKILL_HUB_BINARY || join('target','debug',binary),exe);
-  if(yaml)await writeFile(config,yaml);
+  if(legacyYaml)await writeFile(join(dir,'skillhub.yaml'),settings);
+  else if(settings)await writeFile(config,JSON.stringify({updatePath:binary,...settings}));
   const schema=JSON.parse(execFileSync(exe,['--schema'],{encoding:'utf8',env}));
   assert.deepEqual(schema.required,['skills']);
   const reserve=createServer();
@@ -102,7 +103,7 @@ async function server(t,yaml,{occupied=false,custom=false,gui=false}={}) {
 }
 
 test('loopback authentication, port fallback, single instance and restored session',async t=>{
-  const s=await server(t,'skills: []\n',{occupied:true});
+  const s=await server(t,{skills:[]},{occupied:true});
   assert.equal((await fetch(s.url)).status,401);
   assert.equal((await fetch(s.url,{headers:{...s.headers,origin:'https://example.org'}})).status,403);
   assert.ok(s.duplicate());
@@ -118,24 +119,28 @@ test('loopback authentication, port fallback, single instance and restored sessi
 });
 
 test('custom profile isolates publications and preserves a byte-exact settings backup',async t=>{
-  const yaml='profileBackupDir: ./backup\nskills:\n  - id: demo\n    source: npm:demo\n    category: files\n';
-  const s=await server(t,yaml,{custom:true});
+  const settings={profileBackupDir:'./backup',skills:[{id:'demo',source:'npm:demo',category:'files'}]};
+  const s=await server(t,settings,{custom:true});
   const file=join(s.profile,'published','skillhub','demo');
   await mkdir(file,{recursive:true});
   await writeFile(join(file,'SKILL.md'),'Custom profile');
   assert.equal((await s.call('skills_read',{uri:'skill://skillhub/demo/SKILL.md'})).markdown,'Custom profile');
-  assert.equal(await readFile(join(s.dir,'backup','skillhub.yaml'),'utf8'),yaml);
+  assert.equal(await readFile(join(s.dir,'backup','skill-hub.json'),'utf8'),await readFile(s.config,'utf8'));
   assert.ok(!(await readdir(s.dir)).includes('data'));
 });
 
 test('Windows tray startup serves MCP without stdin',{skip:process.platform!=='win32'},async t=>{
-  const s=await server(t,'skills: []\n',{gui:true});
+  const s=await server(t,{skills:[]},{gui:true});
   await delay(900);
   assert.deepEqual((await s.call('skills_catalog')).categories,[]);
 });
 test('standalone defaults, summary, full category and local URI',async t=>{
   const {call,dir,tools}=await server(t);
-  assert.deepEqual((await readdir(dir)).sort(),['data',binary,'skill-hub.lock','skillhub.yaml','skills','skill-hub'].sort());
+  const defaults=JSON.parse(await readFile(join(dir,'skill-hub.json'),'utf8'));
+  assert.equal(defaults.updatePath,'https://api.github.com/repos/kucharskill/SkillHub/releases/latest');
+  assert.equal(defaults.httpPort,31323);
+  assert.equal(defaults.profileBackupDir,'');
+  assert.equal(defaults.skills.length,9);
   const summary=await call('skills_catalog');
   assert.equal(summary.categories.length,3);
   assert.equal(summary.categories.flatMap(c=>c.skills).length,6);
@@ -152,9 +157,9 @@ test('standalone defaults, summary, full category and local URI',async t=>{
 });
 
 test('inferred category survives override removal and supports hidden aliases',async t=>{
-  const yaml='skills: []\n';
-  const {call,tools,config,dir}=await server(t,yaml);
-  assert.equal(await readFile(config,'utf8'),yaml);
+  const settings={skills:[]};
+  const {call,tools,config,dir}=await server(t,settings);
+  assert.equal(JSON.parse(await readFile(config,'utf8')).updatePath,binary);
   await mkdir(join(dir,'skills','demo'),{recursive:true});
   await writeFile(join(dir,'skills','demo','SKILL.md'),'---\nname: original\ndescription: Upstream\n---\nHello');
   const skill={id:'demo',category:'office-tools',source:'./skills/demo'};
@@ -191,18 +196,22 @@ test('inferred category survives override removal and supports hidden aliases',a
   await call('delete_category',{id:'documents'});
 });
 
-test('minimal YAML and manual changes are reflected on the next request',async t=>{
+test('legacy YAML migration and manual changes are reflected on the next request',async t=>{
   const yaml = 'skills:\n  - id: wordcraft\n    source: https://github.com/gokalpgecekusu/artcraft-skills.git\n    entry: wordcraft/SKILL.md\n    category: documents\n';
-  const {call,config,tools}=await server(t,yaml);
+  const {call,config,tools}=await server(t,yaml,{legacyYaml:true});
+  const migrated=JSON.parse(await readFile(config,'utf8'));
+  assert.equal(migrated.skills[0].id,'wordcraft');
+  assert.equal(await readFile(join(config,'..','skillhub.yaml'),'utf8'),yaml);
+  const override=documents=>writeFile(config,JSON.stringify({...migrated,categories:{documents}}));
   const view=await call('skills_documents');
   assert.equal(view.description,'Skills for documents');
   assert.equal(view.skills[0].priority,'medium');
-  await writeFile(config,yaml+'categories:\n  documents:\n    markdown: |\n      Line one\n      Line two\n');
+  await override({markdown:'Line one\nLine two\n'});
   const partial=await call('skills_documents');
   assert.equal(partial.markdown,'Line one\nLine two\n');
   assert.equal(partial.description,view.description);
-  await writeFile(config,yaml+'categories:\n  documents:\n    description: Office files\n');
+  await override({description:'Office files'});
   assert.equal((await tools()).find(x=>x.name==='skills_documents').description,'Office files');
-  await writeFile(config,yaml);
+  await writeFile(config,JSON.stringify(migrated));
   assert.deepEqual(await call('skills_documents'),view);
 });

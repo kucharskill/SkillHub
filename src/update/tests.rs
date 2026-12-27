@@ -447,19 +447,21 @@ fn local_update_uses_digest_without_network_and_preserves_settings() {
 }
 
 #[test]
-fn missing_local_never_switches_release_channel() {
+fn missing_local_uses_github_until_the_relative_build_returns() {
     let fixture = directory();
     let dir = fixture.path().to_owned();
     let record = json!({"updatePath":"local.exe","httpPort":32111,"skills":[]});
     save(&dir, &record).unwrap();
-    assert!(
-        attempt(&dir, &Mutex::new(false), deadline(), |_, _, _, _| panic!(
-            "network"
-        ))
-        .is_err()
-    );
+    attempt(&dir, &Mutex::new(false), deadline(), |url, out, _, _| {
+        if url == API {
+            out.write_all(&serde_json::to_vec(&release("v1")).unwrap())
+        } else {
+            out.write_all(b"new-image")
+        }
+    })
+    .unwrap();
     let installed = dir.join("skill-hub.exe");
-    assert_eq!(fs::read(&installed).unwrap(), b"old-image");
+    assert_eq!(fs::read(&installed).unwrap(), b"new-image");
     fs::write(dir.join("local.exe"), b"local-image").unwrap();
     attempt(&dir, &Mutex::new(false), deadline(), |_, _, _, _| {
         panic!("network")

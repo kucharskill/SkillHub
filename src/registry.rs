@@ -15,7 +15,7 @@ pub struct Registry {
     #[serde(rename = "profileBackupDir")]
     pub backup_dir: Option<String>,
     #[serde(rename = "updatePath")]
-    pub update_path: Option<String>,
+    _update_path: Option<String>,
     #[serde(default)]
     pub categories: BTreeMap<String, Option<Category>>,
     pub skills: Vec<Skill>,

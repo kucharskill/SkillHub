@@ -73,9 +73,11 @@ impl Profile {
             ));
         }
         let bytes = fs::read(self.settings_path())?;
-        let config = serde_yaml_ng::from_slice(&bytes).map_err(io::Error::other)?;
+        let config = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
         crate::registry::Registry::parse(&config).map_err(io::Error::other)?;
-        atomic_write(&destination.join("skillhub.yaml"), |f| f.write_all(&bytes))
+        atomic_write(&destination.join(crate::settings::CONFIG), |f| {
+            f.write_all(&bytes)
+        })
     }
 
     pub fn http_token(&self, create: bool) -> io::Result<String> {

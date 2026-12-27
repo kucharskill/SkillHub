@@ -1,0 +1,86 @@
+{
+  "categories": {
+    "documents": {
+      "name": "Documents",
+      "description": "Create, edit, convert and inspect office documents and PDFs.",
+      "markdown": "# Choose a document workflow\n\nStart with the format that needs editing. For a DOCX that will be delivered\nas a PDF, edit the source with [WordCraft](skill://skillhub/wordcraft/SKILL.md).\nOpen [PdfCraft](skill://skillhub/pdfcraft/SKILL.md) when the PDF itself needs\ninspection, OCR, form filling or changes.\n\nFor other formats, consult the [ArtCraft guide](skill://skillhub/artcraft/SKILL.md)\nand read only the relevant app instructions. Check the available integration\nand its supported operations before editing. Preserve the editable original.\n"
+    },
+    "browser": {
+      "name": "Browser",
+      "description": "Automate browser interactions and test web applications."
+    },
+    "development": {
+      "name": "Development",
+      "description": "Develop Laravel applications and style interfaces with Tailwind CSS."
+    }
+  },
+  "skills": [
+    {
+      "id": "wordcraft",
+      "source": "https://github.com/gokalpgecekusu/artcraft-skills.git",
+      "entry": "wordcraft/SKILL.md",
+      "category": "documents",
+      "priority": "high",
+      "category_description": "Edit Word documents, templates and tracked changes."
+    },
+    {
+      "id": "pdfcraft",
+      "source": "https://github.com/gokalpgecekusu/artcraft-skills.git",
+      "entry": "pdfcraft/SKILL.md",
+      "category": "documents",
+      "priority": "high",
+      "description": "Inspect and edit PDFs, fill forms and run OCR."
+    },
+    {
+      "id": "artcraft",
+      "source": "https://github.com/gokalpgecekusu/artcraft-skills.git",
+      "entry": "artcraft/SKILL.md",
+      "category": "documents",
+      "priority": "low",
+      "category_description": "Choose an ArtCraft app for other formats or workflows spanning multiple apps."
+    },
+    {
+      "id": "playwright-cli",
+      "source": "npm:@playwright/cli",
+      "entry": "skills/playwright-cli/SKILL.md",
+      "category": "browser",
+      "priority": "high"
+    },
+    {
+      "id": "laravel-best-practices",
+      "source": "composer:laravel/boost",
+      "entry": ".ai/laravel/skill/laravel-best-practices/SKILL.md",
+      "category": "development",
+      "description": "Write, review and refactor Laravel application code."
+    },
+    {
+      "id": "pennant-development",
+      "source": "composer:laravel/boost",
+      "entry": ".ai/pennant/skill/pennant-development/SKILL.md",
+      "category": "development",
+      "hidden": true
+    },
+    {
+      "id": "tailwindcss",
+      "source": "./skills/tailwindcss",
+      "category": "development",
+      "priority": "high"
+    },
+    {
+      "id": "tailwindcss-3",
+      "source": "composer:laravel/boost",
+      "entry": ".ai/tailwindcss/3/skill/tailwindcss-development/SKILL.md",
+      "category": "development",
+      "description": "Work with Tailwind CSS 3.",
+      "hidden": true
+    },
+    {
+      "id": "tailwindcss-4",
+      "source": "composer:laravel/boost",
+      "entry": ".ai/tailwindcss/4/skill/tailwindcss-development/SKILL.md",
+      "category": "development",
+      "description": "Work with Tailwind CSS 4.",
+      "hidden": true
+    }
+  ]
+}

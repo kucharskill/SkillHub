@@ -181,19 +181,13 @@ fn attempt(
         .as_str()
         .ok_or_else(|| io::Error::other("invalid updatePath"))?;
     let path = directory.join(source);
-    let local = if source == API {
+    let local = if source == API || source.contains("://") {
         None
     } else {
-        if source.contains("://") || source.trim().is_empty() {
-            return Err(io::Error::other("Unsupported updatePath"));
-        }
         path.metadata()
             .ok()
             .filter(|m| m.is_file() && (1..=MAX_SIZE as u64).contains(&m.len()))
-            .map(|_| digest(&path))
-            .transpose()?
-            .ok_or_else(|| io::Error::other("Missing local update"))
-            .map(Some)?
+            .and_then(|_| digest(&path).ok())
     };
     let (expected, url) = match local {
         Some(sha) => (sha, None),

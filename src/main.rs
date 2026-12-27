@@ -114,14 +114,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         && let Err(e) = hub.profile.backup(&path)
     {
         diagnostics::record(serde_json::json!({"event":"profile.backup_failed"}));
-        eprintln!("Cannot back up skillhub.yaml: {e}");
+        eprintln!("Cannot back up skill-hub.json: {e}");
     }
     #[cfg(windows)]
-    let _update = cfg
-        .update_path
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        .and_then(|_| update::start());
+    let _update = update::start();
     hub.usage.start();
     #[cfg(windows)]
     if cfg

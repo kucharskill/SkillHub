@@ -1,4 +1,7 @@
-use crate::registry::Registry;
+use crate::{
+    registry::Registry,
+    settings::{API, CONFIG, HTTP_PORT},
+};
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -29,10 +32,20 @@ fn save(path: &Path, bytes: &[u8], create: bool) -> std::io::Result<()> {
 }
 impl Store {
     pub fn path(&self) -> PathBuf {
-        self.base.join("skillhub.yaml")
+        self.base.join(CONFIG)
     }
     pub fn init(&self) -> std::io::Result<()> {
-        if !self.path().try_exists()? {
+        let lock = crate::profile::lock_file(&self.base, ".skillhub.lock")?;
+        lock.lock()?;
+        let legacy = self.base.join("skillhub.yaml");
+        let exists = self.path().try_exists()?;
+        let mut raw: Value = if exists {
+            crate::profile::read_json(&self.path())?
+        } else if legacy.try_exists()? {
+            let doc: serde_yaml_ng::Value =
+                serde_yaml_ng::from_slice(&fs::read(legacy)?).map_err(std::io::Error::other)?;
+            serde_json::to_value(doc)?
+        } else {
             let skill = self.base.join("skills/tailwindcss/SKILL.md");
             fs::create_dir_all(skill.parent().unwrap())?;
             save(
@@ -40,15 +53,32 @@ impl Store {
                 include_bytes!("../skills/tailwindcss/SKILL.md"),
                 true,
             )?;
-            save(&self.path(), include_bytes!("../skillhub.yaml"), true)?;
+            serde_json::from_str(include_str!("../defaults/skill-hub.json"))?
+        };
+        let fields = raw
+            .as_object_mut()
+            .ok_or_else(|| std::io::Error::other("Expected a JSON object"))?;
+        let before = fields.len();
+        fields.entry("httpPort").or_insert(json!(HTTP_PORT));
+        fields.entry("profileBackupDir").or_insert(json!(""));
+        fields.entry("updatePath").or_insert(json!(API));
+        fields.entry("skills").or_insert(json!([]));
+        let reset = fields["updatePath"].is_null()
+            || fields["updatePath"]
+                .as_str()
+                .is_some_and(|v| v.trim().is_empty());
+        if reset {
+            fields.insert("updatePath".into(), json!(API));
+        }
+        let changed = reset || fields.len() != before;
+        Registry::parse(&raw).map_err(std::io::Error::other)?;
+        if !exists || changed {
+            save(&self.path(), &serde_json::to_vec_pretty(&raw)?, !exists)?;
         }
         Ok(())
     }
     pub fn load(&self) -> Result<(Value, Registry), String> {
-        let input = fs::read_to_string(self.path()).map_err(|e| e.to_string())?;
-        let doc: serde_yaml_ng::Value =
-            serde_yaml_ng::from_str(&input).map_err(|e| e.to_string())?;
-        let raw = serde_json::to_value(doc).map_err(|e| e.to_string())?;
+        let raw: Value = crate::profile::read_json(&self.path()).map_err(|e| e.to_string())?;
         let cfg = Registry::parse(&raw)?;
         Ok((raw, cfg))
     }
@@ -107,8 +137,8 @@ impl Store {
             }
         }
         Registry::parse(&raw)?;
-        let yaml = serde_yaml_ng::to_string(&raw).map_err(|e| e.to_string())?;
-        save(&self.path(), yaml.as_bytes(), false).map_err(|e| e.to_string())?;
+        let encoded = serde_json::to_vec_pretty(&raw).map_err(|e| e.to_string())?;
+        save(&self.path(), &encoded, false).map_err(|e| e.to_string())?;
         Ok(json!({"id":id,"operation":op}))
     }
 }
@@ -173,7 +203,7 @@ mod tests {
         };
         for yaml in ["skills: []\nskills: []", "skills: invalid", "skills: ["] {
             fs::write(store.path(), yaml).unwrap();
-            store.init().unwrap();
+            assert!(store.init().is_err());
             assert!(store.change("add_category", json!({"id":"demo"})).is_err());
             assert_eq!(fs::read_to_string(store.path()).unwrap(), yaml);
         }
