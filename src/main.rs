@@ -1,4 +1,5 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
+mod agents;
 mod dashboard;
 mod diagnostics;
 #[cfg(windows)]
@@ -12,6 +13,7 @@ mod registry;
 mod server;
 mod settings;
 mod store;
+mod sync;
 #[cfg(windows)]
 mod update;
 mod usage;
@@ -119,19 +121,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(windows)]
     let _update = update::start();
     hub.usage.start();
-    #[cfg(windows)]
-    if cfg
-        .skills
-        .iter()
-        .any(|s| s.source.starts_with("npm:") || s.source.starts_with("composer:"))
-    {
-        tokio::spawn(async {
-            if let Err(e) = hub::runtime::chub().await {
-                diagnostics::record(serde_json::json!({"event":"runtime.unavailable"}));
-                eprintln!("Cannot prepare CLI Hub: {e}");
-            }
-        });
-    }
+    hub.profile.store.start_sync();
     listener.serve(hub).await?;
     Ok(())
 }

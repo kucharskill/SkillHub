@@ -10,6 +10,8 @@ use std::{
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Registry {
+    #[serde(default, rename = "agentFiles")]
+    pub agent_files: Vec<String>,
     #[serde(rename = "httpPort")]
     pub http_port: Option<u16>,
     #[serde(rename = "profileBackupDir")]
@@ -61,7 +63,7 @@ pub struct Skill {
     description: Option<String>,
     category_description: Option<String>,
     #[serde(default)]
-    hidden: bool,
+    pub hidden: bool,
     #[serde(default)]
     pub priority: Priority,
 }
@@ -169,7 +171,7 @@ impl Registry {
 }
 
 impl Skill {
-    fn root(&self, store: &Store) -> Option<(std::path::PathBuf, bool)> {
+    pub(crate) fn root(&self, store: &Store) -> Option<(std::path::PathBuf, bool)> {
         if self.source.starts_with("./") {
             let local = store.base.join(&self.source).canonicalize().ok()?;
             let allowed = store.base.canonicalize().ok()?.join("skills");
@@ -186,6 +188,11 @@ impl Skill {
     pub fn read(&self, store: &Store, path: &str) -> Option<String> {
         if !valid_path(path) {
             return None;
+        }
+        if !self.source.starts_with("./")
+            && let Some((md, _)) = crate::sync::document(store, self, path)
+        {
+            return Some(md);
         }
         let (root, published) = self.root(store)?;
         let read = |file: &str| {

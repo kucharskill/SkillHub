@@ -17,6 +17,16 @@ fn tools(reg: &Registry) -> Vec<Tool> {
     let uri = json!({"type":"object","properties":{"uri":{"type":"string"}},"required":["uri"],"additionalProperties":false});
     let mut list = vec![
         tool(
+            "agent_install",
+            "Register an existing absolute Markdown file path and refresh only the managed Skill Hub section.",
+            json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false}),
+        ),
+        tool(
+            "update",
+            "Sync all sources or filter by skill or category. Refresh registered agent files.",
+            json!({"type":"object","properties":{"skill":{"type":"string"},"category":{"type":"string"}},"maxProperties":1,"additionalProperties":false}),
+        ),
+        tool(
             "logs",
             "Read recent Skill Hub diagnostics.",
             json!(schemars::schema_for!(crate::diagnostics::Query)),
@@ -33,7 +43,7 @@ fn tools(reg: &Registry) -> Vec<Tool> {
         ),
         tool(
             "skills_read",
-            "Read a local or published Markdown file using its full skill://skillhub/ URI.",
+            "Read a Markdown file by full skill://skillhub/ URI. Follow returned references using their full URIs.",
             uri,
         ),
         tool(
@@ -90,7 +100,11 @@ fn tools(reg: &Registry) -> Vec<Tool> {
 }
 impl Store {
     fn dispatch(&self, name: &str, args: Value) -> Result<(Value, bool), String> {
-        let (raw, reg) = self.load()?;
+        let (raw, reg) = if matches!(name, "agent_install" | "update") {
+            self.load()?
+        } else {
+            self.catalog()?
+        };
         let views = reg.views();
         let id = args["id"].as_str().unwrap_or_default();
         let result = match name {
@@ -98,6 +112,10 @@ impl Store {
                 "id":key,"name":v.name,"description":v.description,"tool":v.tool,
                 "skills":v.skills.iter().map(|s|json!({"id":s.id,"priority":s.priority})).collect::<Vec<_>>()
             })).collect::<Vec<_>>()}),
+            "agent_install" if args.as_object().unwrap().len() == 1 => {
+                self.agents(Some(args["path"].as_str().ok_or("Missing path")?))?
+            }
+            "update" => self.update(args, false)?,
             "get_skill" => raw["skills"]
                 .as_array()
                 .unwrap()
@@ -116,6 +134,11 @@ impl Store {
                     .iter()
                     .find(|s| s.id == alias)
                     .ok_or("Unknown skill")?;
+                if crate::registry::valid_path(path)
+                    && let Some((md, refs)) = crate::sync::document(self, s, path)
+                {
+                    return Ok((json!({"uri":uri,"markdown":md,"references":refs}), false));
+                }
                 let md = s
                     .read(self, path)
                     .ok_or("File unavailable. The skill must be local or already published.")?;
@@ -151,8 +174,10 @@ impl ServerHandler for Store {
         _: Option<PaginatedRequestParams>,
         _: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        let (_, reg) = self
-            .load()
+        let store = self.clone();
+        let (_, reg) = tokio::task::spawn_blocking(move || store.catalog())
+            .await
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
             .map_err(|e| ErrorData::internal_error(e, None))?;
         Ok(ListToolsResult::with_all_items(tools(&reg)))
     }
@@ -172,7 +197,11 @@ impl ServerHandler for Store {
                 },
             ));
         }
-        let reply = match self.dispatch(&p.name, args) {
+        let store = self.clone();
+        let result = tokio::task::spawn_blocking(move || store.dispatch(&p.name, args))
+            .await
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        let reply = match result {
             Ok((value, changed)) => {
                 if changed {
                     let _ = ctx.peer.notify_tool_list_changed().await;

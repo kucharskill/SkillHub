@@ -1,0 +1,311 @@
+mod checkout;
+use crate::{
+    profile::{lock_file, read_json, write_json},
+    registry::{Skill, valid_path},
+    store::Store,
+};
+use pulldown_cmark::{Event, Parser, Tag};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
+    path::{Path, PathBuf},
+    time::Duration,
+};
+
+#[derive(Default, Serialize, Deserialize, PartialEq)]
+struct Snapshot {
+    entries: BTreeMap<String, String>,
+    files: BTreeMap<String, String>,
+}
+fn key(source: &str) -> String {
+    format!("{:x}", Sha256::digest(source))
+}
+fn published(store: &Store, source: &str) -> PathBuf {
+    store
+        .data
+        .join("published/sources")
+        .join(format!("{}.json", key(source)))
+}
+fn resolve(base: &str, target: &str) -> Option<String> {
+    let mut parts = base.split('/').collect::<Vec<_>>();
+    parts.pop();
+    for p in target.split('/') {
+        match p {
+            "." => (),
+            ".." => {
+                parts.pop()?;
+            }
+            "" => return None,
+            _ => parts.push(p),
+        }
+    }
+    let file = parts.join("/");
+    valid_path(&file).then_some(file)
+}
+fn links(file: &str, md: &str, optional: bool) -> io::Result<BTreeMap<String, String>> {
+    let mut found = BTreeMap::new();
+    for event in Parser::new(md) {
+        let dest = match event {
+            Event::Start(Tag::Link { dest_url, .. }) => dest_url.to_string(),
+            Event::Code(code)
+                if (optional || code.starts_with('@')) && !code.contains(char::is_whitespace) =>
+            {
+                code.trim_start_matches('@').to_string()
+            }
+            Event::Text(t) if t.starts_with('@') => t
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .trim_start_matches('@')
+                .trim_end_matches(['.', ','])
+                .to_string(),
+            _ => continue,
+        };
+        let target = dest.split(['#', '?']).next().unwrap();
+        if target.contains(':')
+            || target.starts_with('/')
+            || !target.to_lowercase().ends_with(".md")
+        {
+            continue;
+        }
+        let path = resolve(file, &target.replace("%20", " "))
+            .ok_or_else(|| io::Error::other(format!("Invalid reference in {file}: {target}")))?;
+        found.insert(dest, path);
+    }
+    Ok(found)
+}
+fn snapshot(root: &Path, skills: &[&Skill]) -> io::Result<Snapshot> {
+    let root = root.canonicalize()?;
+    let mut out = Snapshot::default();
+    let mut todo = vec![];
+    for s in skills {
+        let mut file = s.entry.as_deref().unwrap_or("SKILL.md");
+        if !root.join(file).try_exists()?
+            && let Some(f) = &s.fallback
+        {
+            file = f
+        }
+        out.entries.insert(s.id.clone(), file.to_string());
+        todo.push(file.to_string());
+    }
+    let mut size = 0;
+    while let Some(file) = todo.pop() {
+        if out.files.contains_key(&file) {
+            continue;
+        }
+
+        let mut candidate = root.join(&file);
+        let template = !candidate.try_exists()?
+            && skills[0].source.split('@').next() == Some("composer:laravel/boost")
+            && file.contains("/rules/")
+            && !out.entries.values().any(|entry| entry == &file);
+        if template {
+            candidate.set_extension("blade.php");
+        }
+        let path = candidate
+            .canonicalize()
+            .map_err(|e| io::Error::new(e.kind(), format!("{file}: {e}")))?;
+        if !path.starts_with(&root) || !path.is_file() {
+            return Err(io::Error::other(format!("Invalid file {file}")));
+        }
+        size += path.metadata()?.len();
+        if size > 32 * 1024 * 1024 || out.files.len() >= 4096 {
+            return Err(io::Error::other("Markdown limit exceeded"));
+        }
+
+        let mut md = fs::read_to_string(path)?;
+        if template {
+            md.insert_str(0,"> Laravel Boost Blade template (unrendered). Check version conditions before use.\n\n");
+        }
+        todo.extend(links(&file, &md, false)?.into_values());
+        todo.extend(
+            links(&file, &md, true)?
+                .into_values()
+                .filter(|p| root.join(p).is_file()),
+        );
+        out.files.insert(file, md);
+    }
+    Ok(out)
+}
+pub fn document(store: &Store, s: &Skill, path: &str) -> Option<(String, Value)> {
+    let mut snap: Snapshot = read_json(&published(store, &s.source)).ok()?;
+    let entry = snap.entries.get(&s.id)?;
+    if entry != s.entry.as_deref().unwrap_or("SKILL.md") && Some(entry) != s.fallback.as_ref() {
+        return None;
+    }
+    let file = match path {
+        "SKILL.md" => entry.clone(),
+        _ if path.starts_with("@source/") => path[8..].to_string(),
+        _ => resolve(entry, path)?,
+    };
+    let md = snap.files.remove(&file)?;
+    let references = links(&file, &md, true)
+        .ok()?
+        .into_iter()
+        .filter(|(_, dest)| dest == &file || snap.files.contains_key(dest))
+        .map(|(target, dest)| (target, format!("skill://skillhub/{}/@source/{dest}", s.id)))
+        .collect::<BTreeMap<_, _>>();
+    Some((md, json!(references)))
+}
+
+fn sync_source(
+    store: &Store,
+    source: &str,
+    skills: &[&Skill],
+    auto: bool,
+) -> io::Result<&'static str> {
+    if source.starts_with("./") {
+        for s in skills {
+            let root = s
+                .root(store)
+                .ok_or_else(|| io::Error::other("Missing local source"))?
+                .0;
+            snapshot(&root, &[s])?;
+        }
+        return Ok("local");
+    }
+    let dest = published(store, source);
+    let stamp = dest.with_extension("checked");
+    let dir = std::env::temp_dir()
+        .join("skillhub/sources")
+        .join(key(source));
+    fs::create_dir_all(&dir)?;
+    let lock = lock_file(&dir, "sync.lock")?;
+    lock.lock()?;
+    if auto
+        && stamp
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t.elapsed().is_ok_and(|d| d < Duration::from_secs(86400)))
+    {
+        return Ok("cached");
+    }
+    fs::create_dir_all(dest.parent().unwrap())?;
+    write_json(&stamp, &true)?;
+    let root = checkout::checkout(&dir, source)?;
+    let next = snapshot(&root, skills)?;
+    if read_json::<Snapshot>(&dest).is_ok_and(|old| old == next) {
+        return Ok("unchanged");
+    }
+    write_json(&dest, &next)?;
+    Ok("published")
+}
+impl Store {
+    pub fn update(&self, args: Value, auto: bool) -> Result<Value, String> {
+        let (_, reg) = self.load()?;
+        let fields = args.as_object().ok_or("Expected an object")?;
+        let mut sources = BTreeSet::new();
+        if fields.len() > 1 {
+            return Err("Select a skill or a category, not both".into());
+        }
+        if let Some((field, val)) = fields.iter().next() {
+            let id = val.as_str().ok_or("Expected an id")?;
+            match field.as_str() {
+                "skill" => {
+                    sources.insert(
+                        &reg.skills
+                            .iter()
+                            .find(|s| s.id == id)
+                            .ok_or("Unknown skill")?
+                            .source,
+                    );
+                }
+                "category" if reg.views().contains_key(id) => sources.extend(
+                    reg.skills
+                        .iter()
+                        .filter(|s| s.category == id)
+                        .map(|s| &s.source),
+                ),
+                _ => return Err("Unknown selector or category".into()),
+            }
+        } else {
+            sources.extend(reg.skills.iter().map(|s| &s.source))
+        }
+        let agents = self.agents(None)?;
+        let mut results = vec![];
+        let mut ok = true;
+        for source in sources {
+            let group = reg
+                .skills
+                .iter()
+                .filter(|s| &s.source == source)
+                .collect::<Vec<_>>();
+            let ids = group.iter().map(|s| &s.id).collect::<Vec<_>>();
+            match sync_source(self, source, &group, auto) {
+                Ok(status) => results.push(json!({"skills":ids,"status":status})),
+                Err(e) => {
+                    ok = false;
+                    results.push(json!({"skills":ids,"status":"failed","error":e.to_string()}))
+                }
+            }
+        }
+        Ok(json!({"ok":ok,"sources":results,"agents":agents}))
+    }
+    pub fn start_sync(&self) {
+        let store = self.clone();
+        tokio::spawn(async move {
+            loop {
+                let s = store.clone();
+                let result = tokio::task::spawn_blocking(move || {
+                    if std::env::var("SKILLHUB_DISABLE_AUTO_SYNC").as_deref() == Ok("1") {
+                        return s.agents(None);
+                    }
+                    s.update(json!({}), true)
+                })
+                .await;
+                if !matches!(result,Ok(Ok(ref v)) if v["ok"]!=false && v["agents"]["warnings"].as_array().is_none_or(Vec::is_empty))
+                {
+                    crate::diagnostics::record(
+                        json!({"event":"source_sync_failed","hint":"Call update for details"}),
+                    );
+                }
+                tokio::time::sleep(Duration::from_secs(3600)).await;
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn verify_before_publishing_and_preserve_previous_snapshot() {
+        fs::create_dir_all(".tmp").unwrap();
+        let temp = tempfile::tempdir_in(".tmp").unwrap();
+        let root = temp.path();
+        let store = Store {
+            base: root.into(),
+            data: root.join("data"),
+        };
+        let skill:Skill=serde_json::from_value(json!({"source":"npm:fixture","id":"demo","entry":"absent.md","fallback":"sub/main.md","category":"demo"})).unwrap();
+        fs::create_dir(root.join("sub")).unwrap();
+        fs::write(root.join("sub/main.md"), "[Guide](../guide.md)\n\n@next.md").unwrap();
+        fs::write(root.join("guide.md"), "Original").unwrap();
+        fs::write(root.join("sub/next.md"), "[Cycle](main.md)").unwrap();
+        let dest = published(&store, &skill.source);
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        let publish = || write_json(&dest, &snapshot(root, &[&skill])?);
+        publish().unwrap();
+        let (_, refs) = document(&store, &skill, "SKILL.md").unwrap();
+        assert_eq!(
+            refs["../guide.md"],
+            "skill://skillhub/demo/@source/guide.md"
+        );
+        assert_eq!(refs["next.md"], "skill://skillhub/demo/@source/sub/next.md");
+        fs::remove_file(root.join("guide.md")).unwrap();
+        assert!(publish().is_err());
+        assert_eq!(
+            document(&store, &skill, "@source/guide.md").unwrap().0,
+            "Original"
+        );
+        fs::write(root.join("sub/main.md"), "[Escape](../../escape.md)").unwrap();
+        assert!(publish().is_err());
+        fs::write(root.join("sub/main.md"), "Updated").unwrap();
+        publish().unwrap();
+        assert_eq!(document(&store, &skill, "SKILL.md").unwrap().0, "Updated");
+        assert!(document(&store, &skill, "@source/guide.md").is_none());
+    }
+}

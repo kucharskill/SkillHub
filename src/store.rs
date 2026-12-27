@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[derive(Clone)]
 pub struct Store {
     pub base: PathBuf,
     pub data: PathBuf,
@@ -139,7 +140,9 @@ impl Store {
         Registry::parse(&raw)?;
         let encoded = serde_json::to_vec_pretty(&raw).map_err(|e| e.to_string())?;
         save(&self.path(), &encoded, false).map_err(|e| e.to_string())?;
-        Ok(json!({"id":id,"operation":op}))
+        drop(lock);
+        let refresh = self.agents(None).unwrap_or_else(|e| json!({"error":e}));
+        Ok(json!({"id":id,"operation":op,"agents":refresh}))
     }
 }
 

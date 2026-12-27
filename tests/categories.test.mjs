@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
 import {once} from 'node:events';
-import {mkdir, mkdtemp, copyFile, readFile, writeFile, rm, readdir} from 'node:fs/promises';
+import {rename, stat, mkdir, mkdtemp, copyFile, readFile, writeFile, rm, readdir} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {createServer} from 'node:net';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -17,7 +17,7 @@ async function server(t,settings,{occupied=false,custom=false,gui=false,legacyYa
   const exe=join(dir,binary);
   const config=join(dir,'skill-hub.json');
   const profile=join(dir,custom?'custom-profile':'data');
-  const env={...process.env,TEMP:dir,TMP:dir,TMPDIR:dir,SKILLHUB_LOG:'summary'};
+  const env={...process.env,SKILLHUB_DISABLE_AUTO_SYNC:'1',TEMP:dir,TMP:dir,TMPDIR:dir,SKILLHUB_LOG:'summary'};
   let child, closed, blocker, url, token, seq=0, stderr='';
   async function stop(){
     if(child && child.exitCode===null && !child.signalCode)child.kill();
@@ -214,4 +214,50 @@ test('legacy YAML migration and manual changes are reflected on the next request
   assert.equal((await tools()).find(x=>x.name==='skills_documents').description,'Office files');
   await writeFile(config,JSON.stringify(migrated));
   assert.deepEqual(await call('skills_documents'),view);
+});
+
+test('agent files use literal paths, preserve user text and drop missing registrations',async t=>{
+  const s=await server(t,{skills:[
+    {id:'demo',source:'./skills/demo',category:'writing',priority:'high',description:'private details'},
+    {id:'hidden',source:'./skills/demo',category:'writing',hidden:true}
+  ]});
+  const path=join(s.dir,'Agent file.md'), moved=join(s.dir,'Moved.md');
+  const before='\ufeff# My file\r\n', after='\r\nKeep this\r\n';
+  const register=()=>s.call('agent_install',{path});
+  const read=()=>readFile(path,'utf8');
+  await s.call('agent_install',{path},true);
+  await assert.rejects(read(),{code:'ENOENT'});
+  await writeFile(path,before+'<!-- SKILLHUB_START -->\r\n');
+  await s.call('agent_install',{path},true);
+  await writeFile(path,before+'<!-- SKILLHUB_START -->\r\nold\r\n<!-- SKILLHUB_END -->'+after);
+  assert.equal((await register()).written,1);
+  const time=(await stat(path)).mtimeMs;
+  assert.equal((await register()).written,0);
+  assert.equal((await stat(path)).mtimeMs,time);
+  assert.match(await read(),/skills_writing\(\)/);
+  await s.call('edit_category',{id:'writing',description:'Writing tasks',tool:false,markdown:'long guide'});
+  const data=await read();
+  assert.ok(data.startsWith(before)&&data.endsWith(after));
+  assert.doesNotMatch(data,/(?<!\r)\n|hidden|private details|long guide/);
+  assert.match(data,/skills_category\(\{"id":"writing"\}\).*Writing tasks/);
+  assert.match(data,/demo \[high\]/);
+  assert.match(data,/SKILLS\.md/);
+  assert.deepEqual(JSON.parse(await readFile(s.config)).agentFiles,[path]);
+  const manual=JSON.parse(await readFile(s.config));
+  manual.categories.writing.description='New guidance';
+  await writeFile(s.config,JSON.stringify(manual));
+  await s.tools();
+  assert.match(await read(),/New guidance/);
+  const updated=await read();
+  await rename(path,moved);
+  await mkdir(join(s.dir,'skills','demo'),{recursive:true});
+  await writeFile(join(s.dir,'skills','demo','SKILL.md'),'Guide');
+  const result=await s.call('update',{skill:'demo'});
+  assert.equal(result.agents.removed,1);
+  assert.deepEqual(result.sources,[{skills:['demo','hidden'],status:'local'}]);
+  assert.deepEqual(JSON.parse(await readFile(s.config)).agentFiles,[]);
+  await assert.rejects(read(),{code:'ENOENT'});
+  assert.equal(await readFile(moved,'utf8'),updated);
+  await s.call('update',{category:'writing',skill:'demo'},true);
+  await s.call('update',{category:'missing'},true);
 });

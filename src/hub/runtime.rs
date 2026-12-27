@@ -24,10 +24,7 @@ pub(crate) fn resolve(path: &std::ffi::OsStr, bin: &std::path::Path) -> io::Resu
 }
 
 #[cfg(windows)]
-pub(crate) async fn chub() -> io::Result<Command> {
-    tokio::task::spawn_blocking(|| {
-        let bin = std::env::current_exe()?.with_file_name("bin");
-        resolve(&std::env::var_os("PATH").unwrap_or_default(), &bin)
-    })
-    .await?
+pub(crate) fn chub() -> io::Result<Command> {
+    let bin = std::env::current_exe()?.with_file_name("bin");
+    resolve(&std::env::var_os("PATH").unwrap_or_default(), &bin)
 }

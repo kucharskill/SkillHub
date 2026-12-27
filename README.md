@@ -28,7 +28,7 @@ Open Skill Hub in the Windows notification area. Use **Copy URL** and **Copy tok
 {"uri":"skill://skillhub/tailwindcss/SKILL.md"}
 ```
 
-The guide links to version-specific entries. This release reads local files and previously published files. The eight remote entries in the starter catalog are registrations only. Automatic source synchronization is still in development. On Windows, the server looks for CLI Hub for npm and Composer sources and can download a private copy if needed.
+The guide links to the Tailwind CSS 3 and 4 entries. Allow the first background sync to finish before opening them. For published files, pass any full URI in the returned `references` map to `skills_read` to open a linked Markdown file.
 
 ## Manage the catalog
 
@@ -43,6 +43,20 @@ Put a local skill in `skills/demo/SKILL.md` beside the executable. Call `add_ski
 Call `skills_category` with `{"id":"examples"}` to see the new category. Use `edit_skill` to set the priority to `high`, `medium` (default) or `low`. Setting `hidden` to true keeps an entry accessible by URI while omitting it from category listings. Use `get_skill` to inspect a registration and `delete_skill` to remove it without deleting files.
 
 Use `edit_category` to set a name, description, inline Markdown or the `tool` flag. Removing these settings with `delete_category` keeps assigned skills. Clients that cache tool lists may need to reconnect.
+
+## Sync sources
+
+Use a system Git installation for HTTPS repositories (optional `#ref`). For `npm:@playwright/cli` and `composer:laravel/boost`, Skill Hub uses Bun through CLI Hub. It downloads its own copy of CLI Hub if necessary. Composer runs through `php-cli-runtime@latest`. Only configure sources and runtimes you trust.
+
+Automatic checks start in the background and run at most once per 24 hours per remote source. Set `SKILLHUB_DISABLE_AUTO_SYNC=1` to skip automatic source checks. Call `update` with `{}` to force a check, `{"skill":"wordcraft"}` for one source or `{"category":"documents"}` for a category. Each distinct source is checked once per call, including all aliases sharing it. Check `ok` and the individual source results for failures.
+
+The working copies under `%TEMP%/skillhub/sources` can be rebuilt. Skill Hub checks each entry, its configured fallback if needed, and relative Markdown links before replacing a source snapshot in the profile. A failed check keeps the last working snapshot. Local skills are read directly. Some Laravel Boost rules are available only as Blade templates. Skill Hub labels these and returns their text without rendering them.
+
+## Keep a short catalog in agent instructions
+
+Create or choose an existing UTF-8 Markdown file. Call `agent_install` with its absolute path, for example `{"path":"C:/Work/AGENTS.md"}`. This grants Skill Hub permission to keep one section between `<!-- SKILLHUB_START -->` and `<!-- SKILLHUB_END -->` current. It contains category summaries, visible aliases, priorities and guidance for keeping project favorites in `SKILLS.md`. Full skill descriptions and category instructions are available on demand.
+
+The `agentFiles` array stores the supplied paths. Skill Hub refreshes the section at startup, on catalog edits and on `update`. Manual configuration edits take effect on the next catalog request. Missing files are dropped from the list. Skill Hub does not search for moved files, recreate them or follow filesystem links. To stop updates, remove the path from the array. To register a moved file, call `agent_install` again with the new path.
 
 ## Settings and updates
 
