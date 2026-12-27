@@ -109,7 +109,7 @@ async function server(t,settings,{occupied=false,custom=false,gui=false,legacyYa
     assert.equal(r.content[0].type,'text');
     return r.content[0].text;
   }
-  return {dir,config,profile,call,rpc,headers,url,tools:async()=> (await rpc('tools/list')).tools,
+  return {dir,config,profile,call,rpc,headers,url,activity:()=>stderr,tools:async()=> (await rpc('tools/list')).tools,
     duplicate:()=>execFileSync(exe,args,{env,timeout:5000,stdio:['ignore','pipe','pipe']}).toString().trim()===token,
     restart:async()=>{const prev=token;await stop();await start();assert.ok(prev===token)}};
 }
@@ -156,7 +156,7 @@ test('standalone defaults, summary, full category and local URI',async t=>{
   assert.equal(defaults.skills.length,9);
   const summary=await call('skills_catalog');
   assert.equal(summary.match(/categories\//g).length,3);
-  assert.match(summary,/High: wordcraft, pdfcraft\. Low: artcraft\./);
+  assert.match(summary,/High: wordcraft\.md, pdfcraft\.md\. Low: artcraft\.md\./);
   assert.doesNotMatch(summary,/SKILL\.md|tailwindcss-3|Choose a document workflow/);
   const list=await tools();
   assert.ok(!list.some(t=>['skills_category','skills_documents'].includes(t.name)));
@@ -250,13 +250,13 @@ test('Markdown links stay inside the source across nested and unregistered sibli
   const source='[Guide](rules/first.md)\n\n[Outside](https://example.org/first.md)\n\n~~~md\n[Guide](rules/first.md)\n~~~';
   await writeFile(entry,source);
   await writeFile(join(pkg,'app','rules','first.md'),'[**Other**](../../other/two%20words.md#part "See this")');
-  await writeFile(join(pkg,'other','two words.md'),'[Back](../app/index.md)');
+  await writeFile(join(pkg,'other','two words.md'),'# Part\n[Back](../app/index.md)');
   const read=path=>call('skills_read',{uri:'skill://skillhub/demo/'+path});
   const rendered=await read('SKILL.md');
   const base=join(pkg,'app');
   assert.equal(physical(rendered,base,entry),source.replace('rules/first.md','skill://skillhub/demo/rules/first.md'));
   assert.equal(physical(await read('rules/first.md'),base,join(base,'rules','first.md')),'[**Other**](skill://skillhub/demo/../other/two%20words.md#part "See this")');
-  assert.equal(physical(await read('../other/two%20words.md#part'),base,join(pkg,'other','two words.md')),'[Back](skill://skillhub/demo/SKILL.md)');
+  assert.equal(physical(await read('../other/two%20words.md#part'),base,join(pkg,'other','two words.md')),'# Part\n[Back](skill://skillhub/demo/SKILL.md)');
   assert.equal(await readFile(entry,'utf8'),source);
   await writeFile(join(pkg,'..','outside.md'),'Not part of this source');
   for(const path of ['../../outside.md','%2e%2e/%2e%2e/outside.md','@source/app/index.md']){
@@ -272,7 +272,7 @@ test('agent instructions give executable examples without dynamic category tools
   });
   const path=join(dir,'AGENTS.md');
   await mkdir(join(dir,'skills','demo'),{recursive:true});
-  await writeFile(join(dir,'skills','demo','SKILL.md'),'WordCraft guide');
+  await writeFile(join(dir,'skills','demo','SKILL.md'),'# WordCraft guide');
   await writeFile(path,'# Project\n');
   await call('agent_install',{path});
   const instructions=await readFile(path,'utf8');
@@ -287,7 +287,7 @@ test('agent instructions give executable examples without dynamic category tools
   assert.match(results[0],/Document preferences/);
   assert.equal(results[1],results[0]);
   const root=join(dir,'skills','demo');
-  assert.equal(physical(results[2],root,join(root,'SKILL.md')),'WordCraft guide');
+  assert.match(physical(results[2],root,join(root,'SKILL.md')),/wordcraft\/SKILL\.md#wordcraft-guide/);
 });
 
 test('agent files use literal paths, preserve user text and drop missing registrations',async t=>{
@@ -314,7 +314,7 @@ test('agent files use literal paths, preserve user text and drop missing registr
   assert.ok(data.startsWith(before)&&data.endsWith(after));
   assert.doesNotMatch(data,/(?<!\r)\n|hidden|private details|long guide/);
   assert.match(data,/categories\/writing\.md\)\s+Writing tasks/);
-  assert.match(data,/High: demo\./);
+  assert.match(data,/High: demo\.md\./);
   assert.doesNotMatch(data,/demo\/SKILL\.md/);
   assert.match(data,/SKILLS\.md/);
   assert.deepEqual(JSON.parse(await readFile(s.config)).agentFiles,[path]);
@@ -334,4 +334,46 @@ test('agent files use literal paths, preserve user text and drop missing registr
   assert.equal(await readFile(moved,'utf8'),updated);
   await s.call('update',{category:'writing',skill:'demo'},true);
   await s.call('update',{category:'missing'},true);
+});
+
+test('short paths, contents and sections share one reader',async t=>{
+  const {dir,call,activity}=await server(t,{skills:[
+    {id:'demo',category:'test',source:'./skills/pkg',entry:'start.md',priority:'high'},
+    {id:'hidden',hidden:true,category:'test',source:'./skills/pkg',entry:'ref/guide.md'}
+  ]});
+  const pkg=join(dir,'skills','pkg');
+  await mkdir(join(pkg,'ref'),{recursive:true});
+  const text='Intro\n\n# Main\n\n## Setup\nOne\n### Child\nDetails\n## Setup\nTwo\n## Appendix\n'+'x'.repeat(20001);
+  const md='[Relative](ref/guide.md)\n[Explicit](ref/guide.md#setup)\n[Hidden](skill://skillhub/hidden/SKILL.md)\n\n'+text;
+  await writeFile(join(pkg,'start.md'),md);
+  await writeFile(join(pkg,'ref','guide.md'),text);
+  const short=skill=>call('skills_catalog',{skill});
+  const full=path=>call('skills_read',{uri:'skill://skillhub/demo/'+path});
+  assert.match(await call('skills_catalog'),/High: demo\.md#toc\./);
+  assert.match(await call('skills_for_test'),/\[demo\.md#toc\]\(skill:\/\/skillhub\/demo\/SKILL\.md#toc\)/);
+  const file=await short('demo.md');
+  assert.equal(file,await short('demo'));
+  assert.equal(file,await full('SKILL.md'));
+  assert.match(file,/Content: Full document/);
+  assert.ok(file.includes('x'.repeat(20001)));
+  for(const path of ['demo/ref/guide.md#toc','demo/ref/guide.md#setup','hidden/SKILL.md#toc'])assert.ok(file.includes('skill://skillhub/'+path+')'));
+  const toc=await short('demo.md#toc');
+  assert.equal(toc,await full('SKILL.md#toc'));
+  assert.ok(toc.includes('[Full document](skill://skillhub/demo/SKILL.md)'));
+  assert.ok(toc.includes('SKILL.md#setup-1)'));
+  assert.doesNotMatch(toc,/Details|xxxx/);
+  assert.equal(await short('demo/ref/guide.md#toc'),await full('ref/guide.md#toc'));
+  const section=await short('demo.md#setup');
+  assert.equal(section,await full('SKILL.md#setup'));
+  assert.match(section,/Details/);
+  assert.equal(activity().match(/BEGIN test demo\.md#setup\b/g)?.length,2);
+  assert.match(activity(),/BEGIN test demo\/ref\/guide\.md#toc/);
+  assert.doesNotMatch(section,/Two/);
+  assert.match(await short('hidden.md#setup-1'),/Two/);
+  for(const skill of ['demo.md#unknown','demo/../../escape.md','demo/%2e%2e/escape.md'])await call('skills_catalog',{skill},true);
+  const agent=join(dir,'AGENTS.md');
+  await writeFile(agent,'');
+  await call('agent_install',{path:agent});
+  assert.match(await readFile(agent,'utf8'),/High: demo\.md#toc\./);
+  assert.equal(await readFile(join(pkg,'start.md'),'utf8'),md);
 });

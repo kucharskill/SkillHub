@@ -28,7 +28,7 @@ Open Skill Hub in the Windows notification area. Use **Copy URL** and **Copy tok
 {"uri":"skill://skillhub/tailwindcss/SKILL.md"}
 ```
 
-The guide links to the Tailwind CSS 3 and 4 entries. Allow the first background sync to finish before opening them. For a known alias, call `skills_catalog` with `{"skill":"tailwindcss"}` to open the guide directly. Skill Hub converts relative Markdown links to `skill://skillhub/` links as you read each guide. Pass the full link target to `skills_read` exactly as shown, including any `../` segments. For example, `skill://skillhub/artcraft/../photocraft/SKILL.md` opens a sibling guide in the same source without a separate registration. Paths cannot leave the source. The original files stay unchanged. Replace saved `@source` links with the new links from the guide.
+The guide links to the Tailwind CSS 3 and 4 entries. Allow the first background sync to finish before opening them. For a known short path, call `skills_catalog` with `{"skill":"tailwindcss.md"}` to open the guide directly. Skill Hub converts relative Markdown links to `skill://skillhub/` links as you read each guide. Pass the full link target to `skills_read` exactly as shown, including any `../` segments. For example, `skill://skillhub/artcraft/../photocraft/SKILL.md` opens a sibling guide in the same source without a separate registration. Paths cannot leave the source. The original files stay unchanged. Replace saved `@source` links with the new links from the guide.
 
 ### Updating an existing MCP client
 
@@ -58,13 +58,17 @@ Automatic checks start in the background and run at most once per 24 hours per r
 
 Skill Hub keeps a full copy of each remote package in the profile, including scripts, templates and binary assets. All aliases for the same source share this copy. Clearing `%TEMP%/skillhub/sources` removes only the working checkout. Skill Hub excludes Git metadata and rejects symbolic links, junctions and special files. It verifies the copy, entry points, fallbacks and relative Markdown links before switching versions. Failed checks leave the working version active. Older versions stay on disk so paths already returned to clients continue to work.
 
-Both `skills_read` and `skills_catalog({"skill":"wordcraft"})` return the same Markdown. For physical files, `Local root` is the directory of the skill entry point and `Local file` is the absolute path of the requested document. A linked document can be outside the entry directory within the same package. Virtual categories have no local paths. Paths refer to the server's filesystem. Save the URI for future use and read it again after updates to get the current path. Skill Hub does not execute skill scripts.
+Use `skills_catalog({"skill":"wordcraft.md#toc"})` or `skills_read({"uri":"skill://skillhub/wordcraft/SKILL.md#toc"})` to list headings. Follow a returned link such as `wordcraft.md#overview` to read that section and its subsections. A path without a fragment returns the entire document. Existing bare aliases still open the full guide. For a linked file, use a short path such as `demo/references/guide.md#toc` or its full URI. Keep any existing heading fragment when following a link.
+
+For guides with headings and more than 20,000 characters, the catalog suggests `#toc`. Skill Hub generates heading links on demand and adds numeric suffixes for duplicates. The original files stay unchanged.
+
+Both readers report the full document size. For physical files, `Local root` is the directory of the skill entry point and `Local file` is the absolute path of the requested document. A linked document can be outside the entry directory within the same package. Virtual categories have no local paths. Paths refer to the server's filesystem. Save the URI for future use and read it again after updates to get the current path. Skill Hub does not execute skill scripts.
 
 After upgrading from a Markdown-only snapshot, call `update` once or wait for the next successful sync to get the complete files and paths. Local skills are read directly. Some Laravel Boost rules are available only as Blade templates. Skill Hub labels these and returns their text without rendering them.
 
 ## Keep a short catalog in agent instructions
 
-Create or choose an existing UTF-8 Markdown file. Call `agent_install` with its absolute path, for example `{"path":"C:/Work/AGENTS.md"}`. This grants Skill Hub permission to keep one section between `<!-- SKILLHUB_START -->` and `<!-- SKILLHUB_END -->` current. It contains category links, visible aliases grouped by priority and guidance for keeping project favorites in `SKILLS.md`. Full skill descriptions and category instructions are available on demand.
+Create or choose an existing UTF-8 Markdown file. Call `agent_install` with its absolute path, for example `{"path":"C:/Work/AGENTS.md"}`. This grants Skill Hub permission to keep one section between `<!-- SKILLHUB_START -->` and `<!-- SKILLHUB_END -->` current. It contains category links, short paths grouped by priority and guidance for keeping project favorites in `SKILLS.md`. Full skill descriptions and category instructions are available on demand.
 
 The `agentFiles` array stores the supplied paths. Skill Hub refreshes the section at startup, on catalog edits and on `update`. Manual configuration edits take effect on the next catalog request. Missing files are dropped from the list. Skill Hub does not search for moved files, recreate them or follow filesystem links. To stop updates, remove the path from the array. To register a moved file, call `agent_install` again with the new path.
 

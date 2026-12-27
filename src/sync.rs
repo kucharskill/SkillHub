@@ -1,6 +1,7 @@
 mod checkout;
 mod markdown;
 mod publication;
+pub mod sections;
 use crate::{
     profile::{lock_file, read_json, write_json},
     registry::{Skill, valid_path},
@@ -148,7 +149,7 @@ fn snapshot(root: &Path, skills: &[&Skill]) -> io::Result<Snapshot> {
     Ok(out)
 }
 pub fn document(store: &Store, s: &Skill, path: &str) -> Option<String> {
-    read_document(store, s, path, false)
+    load_document(store, s, path, Mode::Rendered)
 }
 
 fn display_path(path: &Path) -> String {
@@ -164,8 +165,42 @@ fn display_path(path: &Path) -> String {
     text.into_owned()
 }
 
-pub fn read_document(store: &Store, s: &Skill, path: &str, location: bool) -> Option<String> {
-    let raw = path.split(['?', '#']).next()?;
+pub fn read_document(
+    store: &Store,
+    reg: &crate::registry::Registry,
+    s: &Skill,
+    path: &str,
+) -> Option<String> {
+    load_document(store, s, path, Mode::Client(reg))
+}
+
+enum Mode<'a> {
+    Source,
+    Rendered,
+    Client(&'a crate::registry::Registry),
+}
+
+fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option<String> {
+    let (request, fragment) = path.split_once('#').unwrap_or((path, ""));
+    let raw = request.split('?').next()?;
+    let present = |md: &str, rendered: String, location: String| {
+        let Mode::Client(reg) = mode else {
+            return Some(rendered);
+        };
+        let uri = format!("skill://skillhub/{}/{request}", s.id);
+        let rendered = sections::suggest(store, reg, &rendered);
+        let body = sections::select(&uri, fragment, rendered)?;
+        let kind = match fragment {
+            "" => "Full document",
+            "toc" => "Table of contents",
+            _ => "Section",
+        };
+        Some(format!(
+            "{location}Content: {kind}  \nSize: {} characters, {} lines (full source)\n\n---\n\n{body}",
+            md.chars().count(),
+            md.lines().count()
+        ))
+    };
     let decoded = percent_encoding::percent_decode_str(raw)
         .decode_utf8()
         .ok()?;
@@ -194,13 +229,17 @@ pub fn read_document(store: &Store, s: &Skill, path: &str, location: bool) -> Op
         if snap.generation.is_none() {
             // Previous releases stored only Markdown. Keep it readable until a full sync succeeds.
             let file = locate(entry)?;
-            return Some(markdown::render(
-                &s.id,
-                entry,
-                &file,
-                snap.files.get(&file)?,
-                |dest| snap.files.contains_key(dest),
-            ));
+            let md = snap.files.get(&file)?;
+            if matches!(mode, Mode::Source) {
+                return Some(md.clone());
+            }
+            return present(
+                md,
+                markdown::render(&s.id, entry, &file, md, |dest| {
+                    snap.files.contains_key(dest)
+                }),
+                String::new(),
+            );
         }
         (
             publication::folder(&dest, snap)?.canonicalize().ok()?,
@@ -240,16 +279,23 @@ pub fn read_document(store: &Store, s: &Skill, path: &str, location: bool) -> Op
             "> Laravel Boost Blade template (unrendered). Check version conditions before use.\n\n",
         )
     }
+    if matches!(mode, Mode::Source) {
+        return Some(md);
+    }
     let rendered = markdown::render(&s.id, entry, &file, &md, |dest| checked(dest).is_some());
-    if !location {
+    if matches!(mode, Mode::Rendered) {
         return Some(rendered);
     }
     let base = checked(entry)?;
     let local = display_path(base.parent()?);
     let document = display_path(&physical);
-    Some(format!(
-        "Local root: {local}  \nLocal file: {document}\n\nResolve skill scripts and assets against the local root. Use skills_read for skill:// URIs.\n\n---\n\n{rendered}"
-    ))
+    present(
+        &md,
+        rendered,
+        format!(
+            "Local root: {local}  \nLocal file: {document}\n\nResolve skill scripts and assets against the local root. Use skills_read for skill:// URIs.\n\n"
+        ),
+    )
 }
 
 fn sync_source(
@@ -412,9 +458,14 @@ mod tests {
         assert_eq!(fs::read(second.join(template)).unwrap(), [0, 255, 1]);
         assert_eq!(document(&store, &skill, "SKILL.md").unwrap(), "Guide");
         assert!(
-            read_document(&store, &skill, "SKILL.md", true)
-                .unwrap()
-                .contains("Local root: ")
+            read_document(
+                &store,
+                &serde_json::from_value(json!({"skills":[]})).unwrap(),
+                &skill,
+                "SKILL.md"
+            )
+            .unwrap()
+            .contains("Local root: ")
         );
     }
     #[test]

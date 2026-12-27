@@ -33,12 +33,12 @@ fn tools(reg: &Registry) -> Vec<Tool> {
         ),
         tool(
             "skills_catalog",
-            "List category links and aliases by priority. Pass category for guidance and descriptions or skill for the full guide.",
+            "List category links and short paths by priority. Pass category for guidance or skill for a short path (wordcraft.md#toc, wordcraft.md#overview, wordcraft.md or alias/references/guide.md).",
             json!({"type":"object","properties":{"skill":{"type":"string"},"category":{"type":"string"}},"maxProperties":1,"additionalProperties":false}),
         ),
         tool(
             "skills_read",
-            "Read Markdown by full skill://skillhub/ URI. Physical documents include local root and file paths. Pass linked URIs verbatim, including any ../ segments.",
+            "Read Markdown by full skill://skillhub/ URI. Use #toc for contents, #slug for a section, or no fragment for the full document. Physical documents include local root and file paths. Pass linked URIs verbatim, including any ../ segments.",
             uri,
         ),
         tool(
@@ -87,7 +87,7 @@ fn tools(reg: &Registry) -> Vec<Tool> {
             list.push(tool(
                 &format!("skills_for_{key}"),
                 &format!(
-                    "Discover skills and user preferences for {}. {}",
+                    "Discover skills and user preferences for {}. {} Pass listed paths to skills_catalog or full links to skills_read.",
                     view.name, view.description
                 ),
                 empty.clone(),
@@ -163,15 +163,17 @@ impl Store {
                 .ok_or("Unknown or disabled category")?;
             let mut md = format!("# {}\n\n{}", v.name, v.description);
             if let Some(guide) = v.markdown {
-                md.push_str(&format!("\n\n{guide}"))
+                md.push_str("\n\n");
+                md.push_str(&crate::sync::sections::suggest(self, &reg, guide))
             }
             if !v.skills.is_empty() {
                 md.push_str("\n\n## Skills\n")
             }
             for s in &v.skills {
                 let item = s.listing(self);
+                let suffix = crate::sync::sections::hint(self, s, "SKILL.md");
                 md.push_str(&format!(
-                    "\n- [{}](skill://skillhub/{}/SKILL.md) [{}]",
+                    "\n- [{}.md{suffix}](skill://skillhub/{}/SKILL.md{suffix}) [{}]",
                     s.id,
                     s.id,
                     s.priority.label()
@@ -188,18 +190,20 @@ impl Store {
                 .iter()
                 .find(|s| s.id == alias)
                 .ok_or("Unknown skill")?;
-            crate::sync::read_document(self, s, path, true).ok_or_else(|| {
-                "File unavailable. The skill must be local or already published.".into()
+            crate::sync::read_document(self,&reg, s, path).ok_or_else(|| {
+                "File or section unavailable. Check the path and heading fragment. The skill must be local or already published.".into()
             })
         };
         let result = match name {
             "skills_catalog" => match fields.len() {
-                0 => crate::agents::summary(&reg),
+                0 => crate::agents::summary(self, &reg),
                 1 if args["category"].is_string() => {
                     category(args["category"].as_str().unwrap(), false)?
                 }
                 1 if args["skill"].is_string() => {
-                    read(args["skill"].as_str().unwrap(), "SKILL.md")?
+                    let (id, path) =
+                        crate::sync::sections::shortcut(args["skill"].as_str().unwrap());
+                    read(id, &path)?
                 }
                 _ => return Err("Pass either category or skill, or no arguments.".into()),
             },
@@ -275,7 +279,7 @@ impl ServerHandler for Store {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().enable_tool_list_changed().build())
             .with_server_info(Implementation::new("skillhub",env!("CARGO_PKG_VERSION")))
-            .with_instructions("Use the available summary first. Open skills_for_<category> or skills_catalog with category for guidance. Read a known skill via skills_catalog with skill. Pass full skill://skillhub/ URIs to skills_read. Call skills_catalog without arguments only when you need the summary.")
+            .with_instructions("Use the available summary first. Open skills_for_<category> or skills_catalog with category for guidance. Read a known skill via skills_catalog with a short path such as wordcraft.md#toc. Pass full skill://skillhub/ URIs to skills_read. Call skills_catalog without arguments only when you need the summary.")
     }
     async fn list_tools(
         &self,

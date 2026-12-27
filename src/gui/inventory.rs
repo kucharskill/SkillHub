@@ -20,7 +20,7 @@ fn load(profile: &Profile) -> io::Result<Inventory> {
                 .into_iter()
                 .map(|s| {
                     (
-                        s.id.clone(),
+                        format!("{}.md", s.id),
                         s.listing(&profile.store)["description"]
                             .as_str()
                             .unwrap_or_default()

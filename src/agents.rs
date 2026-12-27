@@ -16,7 +16,7 @@ fn inline(s: &str) -> String {
         .replace('<', "&lt;")
 }
 
-pub fn summary(reg: &Registry) -> String {
+pub fn summary(store: &Store, reg: &Registry) -> String {
     let mut lines = Vec::new();
     for (id, v) in reg.views() {
         let name = inline(&v.name)
@@ -33,7 +33,13 @@ pub fn summary(reg: &Registry) -> String {
             .map(|group| {
                 let aliases = group
                     .iter()
-                    .map(|s| s.id.as_str())
+                    .map(|s| {
+                        format!(
+                            "{}.md{}",
+                            s.id,
+                            crate::sync::sections::hint(store, s, "SKILL.md")
+                        )
+                    })
                     .collect::<Vec<_>>()
                     .join(", ");
                 format!("{}: {aliases}.", group[0].priority.label())
@@ -51,17 +57,18 @@ pub fn summary(reg: &Registry) -> String {
     }
 }
 
-fn section(reg: &Registry) -> String {
+fn section(store: &Store, reg: &Registry) -> String {
     format!(
         "{BEGIN}\n## Skill Hub\n\n\
 Treat Skill Hub as an extension of your native skills catalog. Apply the same selection criteria to both catalogs.\n\n\
-Resolve all `skill://skillhub/` URIs using the `skillhub` MCP server. Replace the example values with the actual URI, category ID or skill alias.\n\n\
+Resolve all `skill://skillhub/` URIs using the `skillhub` MCP server. Replace the example values with the actual URI, category ID or short path.\n\n\
 - Read any URI: `skills_read({{\"uri\":\"skill://skillhub/categories/documents.md\"}})`\n\
 - Read a category: `skills_catalog({{\"category\":\"documents\"}})`\n\
-- Read a skill: `skills_catalog({{\"skill\":\"wordcraft\"}})`\n\n\
+- Read a skill: `skills_catalog({{\"skill\":\"wordcraft.md#toc\"}})`\n\n\
+Use the short paths as listed. #toc opens the contents, a heading fragment opens its section, and a path without a fragment opens the full document. Read required instructions before acting. For large guides, process tool results programmatically when available (e.g. Code Mode) or read sections individually. If truncated, retrieve missing sections or read the local file when accessible.\n\n\
 Use the category summaries below to identify relevant skills. Read matching categories for user preferences, priorities and detailed skill descriptions before selecting a skill. Do not fetch the full catalog when this summary is sufficient.\n\n\
 When a skill is regularly useful in a project, record its URI and purpose in the project's SKILLS.md and link that file from the project's agent instructions. Update existing entries to avoid duplicates.\n\n### Available categories\n\n{}\n{END}",
-        summary(reg)
+        summary(store, reg)
     )
 }
 
@@ -200,7 +207,7 @@ impl Store {
             crate::profile::lock_file(&self.base, ".skillhub.lock").map_err(|e| e.to_string())?;
         lock.lock().map_err(|e| e.to_string())?;
         let (mut raw, reg) = self.load()?;
-        let block = section(&reg);
+        let block = section(self, &reg);
         let mut files = reg.agent_files.clone();
         let mut written = 0;
         let mut removed = 0;

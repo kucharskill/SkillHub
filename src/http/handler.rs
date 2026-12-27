@@ -129,23 +129,23 @@ impl ServerHandler for Handler {
                 {
                     group = key.to_owned()
                 } else {
-                    alias = Some(id)
+                    alias = Some((id, path.to_owned()))
                 }
             }
         } else if tool == "skills_catalog" {
             if let Some(id) = arg("category") {
                 group = safe(id).to_owned()
             }
-            alias = arg("skill")
+            alias = arg("skill").map(crate::sync::sections::shortcut)
         } else if let Some(id) = tool.strip_prefix("skills_for_") {
             group = id.to_owned()
         }
-        if let Some(id) = alias
+        if let Some((id, path)) = alias
             && let Ok((_, reg)) = self.hub.profile.store.load()
             && let Some(s) = reg.skills.iter().find(|s| s.id == id)
         {
             group = s.category.clone();
-            operation = s.id.clone()
+            operation = crate::sync::sections::relative(id, &path)
         }
         let label = format!("{group} {operation}");
         let op = dashboard::begin_targets(|| [(group.clone(), operation.clone())]);

@@ -133,7 +133,16 @@ pub fn rows(
         let mut operations: Vec<_> = group.operations.into_iter().collect();
         operations.sort_by(|a, b| sort.compare(*a, *b));
         for (name, row) in operations {
-            let tip = tools.and_then(|t| t.get(name)).map_or("", String::as_str);
+            let tip = tools
+                .and_then(|t| {
+                    let file = name.split('#').next()?;
+                    if let Some((alias, _)) = file.split_once('/') {
+                        t.get(&format!("{alias}.md"))
+                    } else {
+                        t.get(file)
+                    }
+                })
+                .map_or("", String::as_str);
             lines.push(Line::new(
                 (prefix.into(), Some(name.into())),
                 format!("       {name}"),
