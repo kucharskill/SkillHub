@@ -317,6 +317,8 @@ test('agent files use literal paths, preserve user text and drop missing registr
   assert.match(data,/High: demo\.md\./);
   assert.doesNotMatch(data,/demo\/SKILL\.md/);
   assert.match(data,/SKILLS\.md/);
+  assert.match(data,/assigned Skill Hub maintainer.*messaging is available.*affected URI/);
+  assert.match(data,/Omit secrets.*self-messages.*without waiting for a reply/);
   assert.deepEqual(JSON.parse(await readFile(s.config)).agentFiles,[path]);
   const manual=JSON.parse(await readFile(s.config));
   manual.categories.writing.description='New guidance';

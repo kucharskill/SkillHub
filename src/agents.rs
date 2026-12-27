@@ -67,7 +67,8 @@ Resolve all `skill://skillhub/` URIs using the `skillhub` MCP server. Replace th
 - Read a skill: `skills_catalog({{\"skill\":\"wordcraft.md#toc\"}})`\n\n\
 Use the short paths as listed. #toc opens the contents, a heading fragment opens its section, and a path without a fragment opens the full document. Read required instructions before acting. For large guides, process tool results programmatically when available (e.g. Code Mode) or read sections individually. If truncated, retrieve missing sections or read the local file when accessible.\n\n\
 Use the category summaries below to identify relevant skills. Read matching categories for user preferences, priorities and detailed skill descriptions before selecting a skill. Do not fetch the full catalog when this summary is sufficient.\n\n\
-When a skill is regularly useful in a project, record its URI and purpose in the project's SKILLS.md and link that file from the project's agent instructions. Update existing entries to avoid duplicates.\n\n### Available categories\n\n{}\n{END}",
+When a skill is regularly useful in a project, record its URI and purpose in the project's SKILLS.md and link that file from the project's agent instructions. Update existing entries to avoid duplicates.\n\n\
+If a Skill Hub read fails, a reference breaks, content is unexpectedly truncated, or you identify an improvement to skill discovery or retrieval, check for an assigned Skill Hub maintainer in your environment. If one is assigned and messaging is available, send them a brief asynchronous report with the affected URI, relevant context and observed behavior or suggested improvement. Omit secrets and sensitive content. Avoid duplicate reports and self-messages. Continue without waiting for a reply.\n\n### Available categories\n\n{}\n{END}",
         summary(store, reg)
     )
 }
