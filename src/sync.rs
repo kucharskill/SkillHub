@@ -1,4 +1,5 @@
 mod checkout;
+mod markdown;
 use crate::{
     profile::{lock_file, read_json, write_json},
     registry::{Skill, valid_path},
@@ -47,7 +48,21 @@ fn resolve(base: &str, target: &str) -> Option<String> {
 }
 fn links(file: &str, md: &str, optional: bool) -> io::Result<BTreeMap<String, String>> {
     let mut found = BTreeMap::new();
+    let mut skip = false;
     for event in Parser::new(md) {
+        match &event {
+            Event::End(pulldown_cmark::TagEnd::Link | pulldown_cmark::TagEnd::CodeBlock) => {
+                skip = false;
+                continue;
+            }
+            _ if skip => continue,
+            Event::Start(Tag::CodeBlock(_)) => {
+                skip = true;
+                continue;
+            }
+            Event::Start(Tag::Link { .. }) => skip = true,
+            _ => (),
+        }
         let dest = match event {
             Event::Start(Tag::Link { dest_url, .. }) => dest_url.to_string(),
             Event::Code(code)
@@ -64,16 +79,9 @@ fn links(file: &str, md: &str, optional: bool) -> io::Result<BTreeMap<String, St
                 .to_string(),
             _ => continue,
         };
-        let target = dest.split(['#', '?']).next().unwrap();
-        if target.contains(':')
-            || target.starts_with('/')
-            || !target.to_lowercase().ends_with(".md")
-        {
-            continue;
+        if let Some(path) = markdown::target(file, &dest)? {
+            found.insert(dest, path);
         }
-        let path = resolve(file, &target.replace("%20", " "))
-            .ok_or_else(|| io::Error::other(format!("Invalid reference in {file}: {target}")))?;
-        found.insert(dest, path);
     }
     Ok(found)
 }
@@ -130,25 +138,60 @@ fn snapshot(root: &Path, skills: &[&Skill]) -> io::Result<Snapshot> {
     }
     Ok(out)
 }
-pub fn document(store: &Store, s: &Skill, path: &str) -> Option<(String, Value)> {
-    let mut snap: Snapshot = read_json(&published(store, &s.source)).ok()?;
-    let entry = snap.entries.get(&s.id)?;
-    if entry != s.entry.as_deref().unwrap_or("SKILL.md") && Some(entry) != s.fallback.as_ref() {
+pub fn document(store: &Store, s: &Skill, path: &str) -> Option<String> {
+    let raw = path.split(['?', '#']).next()?;
+    let decoded = percent_encoding::percent_decode_str(raw)
+        .decode_utf8()
+        .ok()?;
+    let path = decoded.as_ref();
+    if path.starts_with("@source/") {
         return None;
     }
-    let file = match path {
-        "SKILL.md" => entry.clone(),
-        _ if path.starts_with("@source/") => path[8..].to_string(),
-        _ => resolve(entry, path)?,
+    let locate = |entry: &str| {
+        if path == "SKILL.md" {
+            Some(entry.to_string())
+        } else {
+            resolve(entry, path)
+        }
     };
-    let md = snap.files.remove(&file)?;
-    let references = links(&file, &md, true)
-        .ok()?
-        .into_iter()
-        .filter(|(_, dest)| dest == &file || snap.files.contains_key(dest))
-        .map(|(target, dest)| (target, format!("skill://skillhub/{}/@source/{dest}", s.id)))
-        .collect::<BTreeMap<_, _>>();
-    Some((md, json!(references)))
+    if !s.source.starts_with("./") && published(store, &s.source).exists() {
+        let snap: Snapshot = read_json(&published(store, &s.source)).ok()?;
+        let entry = snap.entries.get(&s.id)?;
+        if entry != s.entry.as_deref().unwrap_or("SKILL.md") && Some(entry) != s.fallback.as_ref() {
+            return None;
+        }
+        let file = locate(entry)?;
+        return Some(markdown::render(
+            &s.id,
+            entry,
+            &file,
+            snap.files.get(&file)?,
+            |dest| snap.files.contains_key(dest),
+        ));
+    }
+    let (root, legacy) = s.root(store)?;
+    let checked = |file: &str| {
+        root.join(file)
+            .canonicalize()
+            .ok()
+            .filter(|p| p.starts_with(&root) && p.is_file())
+    };
+    let mut entry = if legacy {
+        "SKILL.md"
+    } else {
+        s.entry.as_deref().unwrap_or("SKILL.md")
+    };
+    if !legacy
+        && checked(entry).is_none()
+        && let Some(f) = &s.fallback
+    {
+        entry = f
+    }
+    let file = locate(entry)?;
+    let md = fs::read_to_string(checked(&file)?).ok()?;
+    Some(markdown::render(&s.id, entry, &file, &md, |dest| {
+        checked(dest).is_some()
+    }))
 }
 
 fn sync_source(
@@ -289,23 +332,25 @@ mod tests {
         fs::create_dir_all(dest.parent().unwrap()).unwrap();
         let publish = || write_json(&dest, &snapshot(root, &[&skill])?);
         publish().unwrap();
-        let (_, refs) = document(&store, &skill, "SKILL.md").unwrap();
+        let md = document(&store, &skill, "SKILL.md").unwrap();
         assert_eq!(
-            refs["../guide.md"],
-            "skill://skillhub/demo/@source/guide.md"
+            md,
+            "[Guide](skill://skillhub/demo/../guide.md)\n\n[@next.md](skill://skillhub/demo/next.md)"
         );
-        assert_eq!(refs["next.md"], "skill://skillhub/demo/@source/sub/next.md");
+        assert_eq!(
+            document(&store, &skill, "next.md").unwrap(),
+            "[Cycle](skill://skillhub/demo/SKILL.md)"
+        );
+        assert!(document(&store, &skill, "../../escape.md").is_none());
+        assert!(document(&store, &skill, "@source/guide.md").is_none());
         fs::remove_file(root.join("guide.md")).unwrap();
         assert!(publish().is_err());
-        assert_eq!(
-            document(&store, &skill, "@source/guide.md").unwrap().0,
-            "Original"
-        );
+        assert_eq!(document(&store, &skill, "../guide.md").unwrap(), "Original");
         fs::write(root.join("sub/main.md"), "[Escape](../../escape.md)").unwrap();
         assert!(publish().is_err());
         fs::write(root.join("sub/main.md"), "Updated").unwrap();
         publish().unwrap();
-        assert_eq!(document(&store, &skill, "SKILL.md").unwrap().0, "Updated");
-        assert!(document(&store, &skill, "@source/guide.md").is_none());
+        assert_eq!(document(&store, &skill, "SKILL.md").unwrap(), "Updated");
+        assert!(document(&store, &skill, "../guide.md").is_none());
     }
 }

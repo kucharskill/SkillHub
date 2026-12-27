@@ -231,6 +231,29 @@ test('legacy YAML migration and manual changes are reflected on the next request
   assert.equal(await call('skills_for_documents'),view);
 });
 
+test('Markdown links stay inside the source across nested and unregistered siblings',async t=>{
+  const {dir,call}=await server(t,{skills:[{id:'demo',category:'test',source:'./skills/pkg',entry:'app/index.md'}]});
+  const pkg=join(dir,'skills','pkg');
+  await mkdir(join(pkg,'app','rules'),{recursive:true});
+  await mkdir(join(pkg,'other'));
+  const entry=join(pkg,'app','index.md');
+  const source='[Guide](rules/first.md)\n\n[Outside](https://example.org/first.md)\n\n~~~md\n[Guide](rules/first.md)\n~~~';
+  await writeFile(entry,source);
+  await writeFile(join(pkg,'app','rules','first.md'),'[**Other**](../../other/two%20words.md#part "See this")');
+  await writeFile(join(pkg,'other','two words.md'),'[Back](../app/index.md)');
+  const read=path=>call('skills_read',{uri:'skill://skillhub/demo/'+path});
+  const rendered=await read('SKILL.md');
+  assert.equal(rendered,source.replace('rules/first.md','skill://skillhub/demo/rules/first.md'));
+  assert.equal(await read('rules/first.md'),'[**Other**](skill://skillhub/demo/../other/two%20words.md#part "See this")');
+  assert.equal(await read('../other/two%20words.md#part'),'[Back](skill://skillhub/demo/SKILL.md)');
+  assert.equal(await readFile(entry,'utf8'),source);
+  await writeFile(join(pkg,'..','outside.md'),'Not part of this source');
+  for(const path of ['../../outside.md','%2e%2e/%2e%2e/outside.md','@source/app/index.md']){
+    await call('skills_read',{uri:'skill://skillhub/demo/'+path},true);
+  }
+  assert.equal(await call('update',{skill:'demo'}),'Up to date.');
+});
+
 test('agent instructions give executable examples without dynamic category tools',async t=>{
   const {dir,call,tools}=await server(t,{
     skills:[{id:'wordcraft',category:'documents',source:'./skills/demo'}],

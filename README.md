@@ -28,7 +28,7 @@ Open Skill Hub in the Windows notification area. Use **Copy URL** and **Copy tok
 {"uri":"skill://skillhub/tailwindcss/SKILL.md"}
 ```
 
-The guide links to the Tailwind CSS 3 and 4 entries. Allow the first background sync to finish before opening them. For a known alias, call `skills_catalog` with `{"skill":"tailwindcss"}` to open the guide directly. Published guides list linked Markdown files under **Skill Hub references**. Pass a listed URI to `skills_read`.
+The guide links to the Tailwind CSS 3 and 4 entries. Allow the first background sync to finish before opening them. For a known alias, call `skills_catalog` with `{"skill":"tailwindcss"}` to open the guide directly. Skill Hub converts relative Markdown links to `skill://skillhub/` links as you read each guide. Pass the full link target to `skills_read` exactly as shown, including any `../` segments. For example, `skill://skillhub/artcraft/../photocraft/SKILL.md` opens a sibling guide in the same source without a separate registration. Paths cannot leave the source. The original files stay unchanged. Replace saved `@source` links with the new links from the guide.
 
 ### Updating an existing MCP client
 

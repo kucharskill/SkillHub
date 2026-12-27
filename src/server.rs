@@ -38,7 +38,7 @@ fn tools(reg: &Registry) -> Vec<Tool> {
         ),
         tool(
             "skills_read",
-            "Read a Markdown file by full skill://skillhub/ URI. Follow returned references using their full URIs.",
+            "Read a Markdown file by full skill://skillhub/ URI. Pass linked URIs verbatim, including any ../ segments.",
             uri,
         ),
         tool(
@@ -183,27 +183,11 @@ impl Store {
             Ok(md)
         };
         let read = |alias: &str, path: &str| -> Result<String, String> {
-            if !crate::registry::valid_path(path) {
-                return Err("Invalid Markdown path".into());
-            }
             let s = reg
                 .skills
                 .iter()
                 .find(|s| s.id == alias)
                 .ok_or("Unknown skill")?;
-            if let Some((mut md, refs)) = crate::sync::document(self, s, path) {
-                if let Some(links) = refs.as_object().filter(|r| !r.is_empty()) {
-                    md.push_str("\n\n## Skill Hub references\n");
-                    for (label, uri) in links {
-                        md.push_str(&format!(
-                            "\n- [{}](<{}>)",
-                            label.replace('[', "\\[").replace(']', "\\]"),
-                            uri.as_str().unwrap()
-                        ));
-                    }
-                }
-                return Ok(md);
-            }
             s.read(self, path).ok_or_else(|| {
                 "File unavailable. The skill must be local or already published.".into()
             })

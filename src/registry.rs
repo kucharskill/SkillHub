@@ -2,10 +2,7 @@ use crate::store::Store;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fs,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -196,27 +193,7 @@ impl Skill {
         }
     }
     pub fn read(&self, store: &Store, path: &str) -> Option<String> {
-        if !valid_path(path) {
-            return None;
-        }
-        if !self.source.starts_with("./")
-            && let Some((md, _)) = crate::sync::document(store, self, path)
-        {
-            return Some(md);
-        }
-        let (root, published) = self.root(store)?;
-        let read = |file: &str| {
-            let p = root.join(file).canonicalize().ok()?;
-            if !p.starts_with(&root) || !p.is_file() {
-                return None;
-            }
-            fs::read_to_string(p).ok()
-        };
-        if published || path != "SKILL.md" {
-            return read(path);
-        }
-        read(self.entry.as_deref().unwrap_or("SKILL.md"))
-            .or_else(|| read(self.fallback.as_deref()?))
+        crate::sync::document(store, self, path)
     }
     pub fn listing(&self, store: &Store) -> Value {
         let description = text(&self.category_description)
