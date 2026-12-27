@@ -16,35 +16,49 @@ fn inline(s: &str) -> String {
         .replace('<', "&lt;")
 }
 
-fn section(reg: &Registry) -> String {
-    let mut block = format!(
-        "{BEGIN}\n## Skill Hub\n\n\
-Treat Skill Hub as an extension of your native skills catalog. Apply the same selection criteria to both. Use the list below without fetching the catalog on every request.\n\
-Read the matching category on the skillhub MCP server for its guidance and skill descriptions. Pass each full skill://skillhub/ URI to skills_read as the uri argument.\n\
-When a skill is regularly useful in a project, record its URI and purpose in the project's SKILLS.md and link that file from the project's agent instructions. Update existing entries to avoid duplicates.\n\n### Available categories\n"
-    );
+pub fn summary(reg: &Registry) -> String {
+    let mut lines = Vec::new();
     for (id, v) in reg.views() {
-        let tool = if v.tool {
-            format!("skills_{id}()")
-        } else {
-            format!("skills_category({{\"id\":\"{id}\"}})")
-        };
-        block.push_str(&format!(
-            "\n- {} (\u{60}{tool}\u{60}): {}",
-            inline(&v.name),
+        let name = inline(&v.name)
+            .replace('\\', "\\\\")
+            .replace('[', "\\[")
+            .replace(']', "\\]");
+        let mut line = format!(
+            "- [{name}](skill://skillhub/categories/{id}.md)  \n  {}",
             inline(&v.description)
-        ));
-        if !v.skills.is_empty() {
-            let list = v
-                .skills
-                .iter()
-                .map(|s| format!("{} [{}]", s.id, json!(s.priority).as_str().unwrap()))
-                .collect::<Vec<_>>()
-                .join(", ");
-            block.push_str(&format!("\n  - {list}"));
+        );
+        let groups = v
+            .skills
+            .chunk_by(|a, b| a.priority == b.priority)
+            .map(|group| {
+                let aliases = group
+                    .iter()
+                    .map(|s| s.id.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{}: {aliases}.", group[0].priority.label())
+            })
+            .collect::<Vec<_>>();
+        if !groups.is_empty() {
+            line.push_str(&format!("  \n  {}", groups.join(" ")))
         }
+        lines.push(line);
     }
-    format!("{block}\n{END}")
+    if lines.is_empty() {
+        "No categories.".into()
+    } else {
+        lines.join("\n")
+    }
+}
+
+fn section(reg: &Registry) -> String {
+    format!(
+        "{BEGIN}\n## Skill Hub\n\n\
+Treat Skill Hub as an extension of your native skills catalog. Apply the same selection criteria to both. Use this summary without fetching the catalog on every request.\n\
+On the skillhub MCP server, open a category link with skills_read({{\"uri\":\"...\"}}) or use skills_for_<category> for guidance and descriptions. Use skills_catalog({{\"category\":\"id\"}}) if needed. Read a known skill with skills_catalog({{\"skill\":\"alias\"}}) or pass its full URI to skills_read.\n\
+When a skill is regularly useful in a project, record its URI and purpose in the project's SKILLS.md and link that file from the project's agent instructions. Update existing entries to avoid duplicates.\n\n### Available categories\n\n{}\n{END}",
+        summary(reg)
+    )
 }
 
 fn merge(input: &str, block: &str) -> io::Result<String> {
@@ -187,9 +201,11 @@ impl Store {
         let mut written = 0;
         let mut removed = 0;
         let mut warnings = Vec::new();
+        let mut installed = false;
         if let Some(path) = install {
-            written +=
-                usize::from(refresh_file(Path::new(path), &block).map_err(|e| e.to_string())?);
+            let changed = refresh_file(Path::new(path), &block).map_err(|e| e.to_string())?;
+            installed = changed || !files.iter().any(|p| p == path);
+            written += usize::from(changed);
             if !files.iter().any(|p| p == path) {
                 files.push(path.to_owned())
             }
@@ -220,7 +236,7 @@ impl Store {
         }
         *LAST_REFRESH.lock().unwrap() = Some(fingerprint(self, &raw));
         Ok(
-            json!({"registered":files.len(),"written":written,"removed":removed,"warnings":warnings}),
+            json!({"installed":installed,"registered":files.len(),"written":written,"removed":removed,"warnings":warnings}),
         )
     }
 }

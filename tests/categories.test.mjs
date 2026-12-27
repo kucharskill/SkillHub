@@ -95,7 +95,10 @@ async function server(t,settings,{occupied=false,custom=false,gui=false,legacyYa
   async function call(name,args={},fail=false){
     const r=await rpc('tools/call',{name,arguments:args});
     assert.equal(Boolean(r.isError),fail,JSON.stringify(r.content));
-    return r.structuredContent;
+    assert.equal(r.structuredContent,undefined);
+    assert.equal(r.content.length,1);
+    assert.equal(r.content[0].type,'text');
+    return r.content[0].text;
   }
   return {dir,config,profile,call,rpc,headers,url,tools:async()=> (await rpc('tools/list')).tools,
     duplicate:()=>execFileSync(exe,args,{env,timeout:5000,stdio:['ignore','pipe','pipe']}).toString().trim()===token,
@@ -110,10 +113,11 @@ test('loopback authentication, port fallback, single instance and restored sessi
   assert.ok((await s.rpc('server/discover',{},modern)).supportedVersions.includes(modern));
   assert.ok((await s.rpc('tools/list',{},modern)).tools.some(x=>x.name==='skills_catalog'));
   const modernCatalog=await s.rpc('tools/call',{name:'skills_catalog',arguments:{}},modern);
-  assert.ok(JSON.stringify(modernCatalog).includes('categories'));
+  assert.equal(modernCatalog.structuredContent,undefined);
+  assert.equal(modernCatalog.content[0].text,'No categories.');
   await s.call('add_category',{id:'demo'});
   await s.restart();
-  assert.equal((await s.call('skills_demo')).name,'Demo');
+  assert.match(await s.call('skills_for_demo'),/^# Demo/);
   const logs=await s.rpc('tools/call',{name:'logs',arguments:{}});
   assert.ok(JSON.parse(logs.content[0].text).events.length);
 });
@@ -124,7 +128,7 @@ test('custom profile isolates publications and preserves a byte-exact settings b
   const file=join(s.profile,'published','skillhub','demo');
   await mkdir(file,{recursive:true});
   await writeFile(join(file,'SKILL.md'),'Custom profile');
-  assert.equal((await s.call('skills_read',{uri:'skill://skillhub/demo/SKILL.md'})).markdown,'Custom profile');
+  assert.equal((await s.call('skills_read',{uri:'skill://skillhub/demo/SKILL.md'})),'Custom profile');
   assert.equal(await readFile(join(s.dir,'backup','skill-hub.json'),'utf8'),await readFile(s.config,'utf8'));
   assert.ok(!(await readdir(s.dir)).includes('data'));
 });
@@ -132,7 +136,7 @@ test('custom profile isolates publications and preserves a byte-exact settings b
 test('Windows tray startup serves MCP without stdin',{skip:process.platform!=='win32'},async t=>{
   const s=await server(t,{skills:[]},{gui:true});
   await delay(900);
-  assert.deepEqual((await s.call('skills_catalog')).categories,[]);
+  assert.equal(await s.call('skills_catalog'),'No categories.');
 });
 test('standalone defaults, summary, full category and local URI',async t=>{
   const {call,dir,tools}=await server(t);
@@ -142,18 +146,27 @@ test('standalone defaults, summary, full category and local URI',async t=>{
   assert.equal(defaults.profileBackupDir,'');
   assert.equal(defaults.skills.length,9);
   const summary=await call('skills_catalog');
-  assert.equal(summary.categories.length,3);
-  assert.equal(summary.categories.flatMap(c=>c.skills).length,6);
-  assert.ok(!JSON.stringify(summary).includes('WordCraft]'));
-  const docs=await call('skills_documents');
-  assert.match(docs.markdown,/Choose a document workflow/);
-  assert.deepEqual(docs.skills.map(s=>s.id),['wordcraft','pdfcraft','artcraft']);
-  assert.equal((await tools()).find(x=>x.name==='skills_documents').description,docs.description);
-  const dev=await call('skills_development');
-  assert.deepEqual(dev.skills.map(s=>s.id),['tailwindcss','laravel-best-practices']);
-  assert.match(dev.skills[0].description,/Tailwind/);
-  assert.match((await call('skills_read',{uri:dev.skills[0].uri})).markdown,/tailwindcss-3/);
-  assert.equal((await call('get_skill',{id:'tailwindcss-4'})).hidden,true);
+  assert.equal(summary.match(/categories\//g).length,3);
+  assert.match(summary,/High: wordcraft, pdfcraft\. Low: artcraft\./);
+  assert.doesNotMatch(summary,/SKILL\.md|tailwindcss-3|Choose a document workflow/);
+  const list=await tools();
+  assert.ok(!list.some(t=>['skills_category','skills_documents'].includes(t.name)));
+  assert.match(list.find(t=>t.name==='skills_for_documents').description,/Discover skills and user preferences.*PDFs/);
+  const docs=await call('skills_for_documents');
+  assert.match(docs,/Choose a document workflow/);
+  assert.match(docs,/wordcraft\/SKILL.md\) \[High\] Edit Word/);
+  assert.equal(await call('skills_catalog',{category:'documents'}),docs);
+  assert.equal(await call('skills_read',{uri:'skill://skillhub/categories/documents.md'}),docs);
+  const dev=await call('skills_for_development');
+  assert.match(dev,/Select the correct Tailwind/);
+  assert.doesNotMatch(dev,/tailwindcss-3|pennant-development/);
+  const md=await call('skills_catalog',{skill:'tailwindcss'});
+  assert.match(md,/tailwindcss-3/);
+  assert.equal(md,await call('skills_read',{uri:'skill://skillhub/tailwindcss/SKILL.md'}));
+  assert.equal(JSON.parse(await call('get_skill',{id:'tailwindcss-4'})).hidden,true);
+  for(const args of [{skill:'demo',category:'documents'},{category:'invalid'},{id:'documents'},{skill:null}])await call('skills_catalog',args,true);
+  await call('skills_category',{id:'documents'},true);
+  await call('skills_read',{uri:'skill://skillhub/categories/documents'},true);
 });
 
 test('inferred category survives override removal and supports hidden aliases',async t=>{
@@ -163,37 +176,39 @@ test('inferred category survives override removal and supports hidden aliases',a
   await mkdir(join(dir,'skills','demo'),{recursive:true});
   await writeFile(join(dir,'skills','demo','SKILL.md'),'---\nname: original\ndescription: Upstream\n---\nHello');
   const skill={id:'demo',category:'office-tools',source:'./skills/demo'};
-  await call('add_skill',skill);
-  const defaults=await call('skills_office-tools');
-  assert.equal(defaults.name,'Office Tools');
-  assert.equal(defaults.description,'Skills for office tools');
-  assert.equal(defaults.markdown,null);
-  assert.equal(defaults.skills[0].description,'Upstream');
+  assert.equal(await call('add_skill',skill),'Added skill://skillhub/demo/SKILL.md');
+  const defaults=await call('skills_for_office-tools');
+  assert.match(defaults,/# Office Tools\n\nSkills for office tools/);
+  assert.match(defaults,/Upstream/);
   const category={id:skill.category};
-  await call('edit_category',{...category,markdown:'Prefer demo.',tool:false});
-  assert.ok(!(await tools()).some(x=>x.name==='skills_office-tools'));
-  await call('skills_office-tools',{},true);
-  const view=await call('skills_category',category);
-  assert.equal(view.markdown,'Prefer demo.');
-  assert.equal(view.description,defaults.description);
-  await call('delete_category',category);
-  assert.deepEqual(await call('skills_office-tools'),defaults);
+  const uri='skill://skillhub/categories/office-tools.md';
+  assert.equal(await call('edit_category',{...category,markdown:'Prefer demo.',tool:false}),'Updated '+uri);
+  assert.ok(!(await tools()).some(x=>x.name==='skills_for_office-tools'));
+  await call('skills_for_office-tools',{},true);
+  const view=await call('skills_catalog',{category:skill.category});
+  assert.match(view,/Prefer demo\./);
+  assert.match(view,/Skills for office tools/);
+  assert.equal(await call('skills_read',{uri}),view);
+  assert.match(await call('delete_category',category),/Category still in use/);
+  assert.equal(await call('skills_for_office-tools'),defaults);
   const before=await readFile(config,'utf8');
   await call('add_skill',skill,true);
   await call('edit_skill',{id:'demo',priority:'hight'},true);
   await call('edit_skill',{id:'demo',entry:'../escape.md'},true);
   assert.equal(await readFile(config,'utf8'),before);
   await call('edit_skill',{id:'demo',description:'Override',category_description:'In category'});
-  assert.equal((await call('skills_office-tools')).skills[0].description,'In category');
+  assert.match(await call('skills_for_office-tools'),/In category/);
   await call('edit_skill',{id:'demo',hidden:true});
-  assert.deepEqual((await call('skills_office-tools')).skills,[]);
-  assert.match((await call('skills_read',{uri:defaults.skills[0].uri})).markdown,/Hello/);
+  assert.doesNotMatch(await call('skills_for_office-tools'),/demo/);
+  const hidden=await call('skills_read',{uri:'skill://skillhub/demo/SKILL.md'});
+  assert.match(hidden,/Hello/);
+  assert.equal(await call('skills_catalog',{skill:'demo'}),hidden);
   await call('skills_read',{uri:'skill://skillhub/demo/../escape.md'},true);
-  await call('delete_skill',{id:'demo'});
-  assert.deepEqual((await call('skills_catalog')).categories,[]);
-  await call('add_category',{id:'documents'});
-  assert.equal((await call('skills_documents')).description,'Skills for documents');
-  await call('delete_category',{id:'documents'});
+  assert.equal(await call('delete_skill',{id:'demo'}),'Removed skill://skillhub/demo/SKILL.md');
+  assert.equal(await call('skills_catalog'),'No categories.');
+  assert.equal(await call('add_category',{id:'documents'}),'Added skill://skillhub/categories/documents.md');
+  assert.match(await call('skills_for_documents'),/Skills for documents/);
+  assert.equal(await call('delete_category',{id:'documents'}),'Removed skill://skillhub/categories/documents.md');
 });
 
 test('legacy YAML migration and manual changes are reflected on the next request',async t=>{
@@ -203,17 +218,17 @@ test('legacy YAML migration and manual changes are reflected on the next request
   assert.equal(migrated.skills[0].id,'wordcraft');
   assert.equal(await readFile(join(config,'..','skillhub.yaml'),'utf8'),yaml);
   const override=documents=>writeFile(config,JSON.stringify({...migrated,categories:{documents}}));
-  const view=await call('skills_documents');
-  assert.equal(view.description,'Skills for documents');
-  assert.equal(view.skills[0].priority,'medium');
+  const view=await call('skills_for_documents');
+  assert.match(view,/Skills for documents/);
+  assert.match(view,/\[Medium\]/);
   await override({markdown:'Line one\nLine two\n'});
-  const partial=await call('skills_documents');
-  assert.equal(partial.markdown,'Line one\nLine two\n');
-  assert.equal(partial.description,view.description);
+  const partial=await call('skills_for_documents');
+  assert.match(partial,/Line one\nLine two\n/);
+  assert.match(partial,/Skills for documents/);
   await override({description:'Office files'});
-  assert.equal((await tools()).find(x=>x.name==='skills_documents').description,'Office files');
+  assert.match((await tools()).find(x=>x.name==='skills_for_documents').description,/Office files/);
   await writeFile(config,JSON.stringify(migrated));
-  assert.deepEqual(await call('skills_documents'),view);
+  assert.equal(await call('skills_for_documents'),view);
 });
 
 test('agent files use literal paths, preserve user text and drop missing registrations',async t=>{
@@ -230,17 +245,18 @@ test('agent files use literal paths, preserve user text and drop missing registr
   await writeFile(path,before+'<!-- SKILLHUB_START -->\r\n');
   await s.call('agent_install',{path},true);
   await writeFile(path,before+'<!-- SKILLHUB_START -->\r\nold\r\n<!-- SKILLHUB_END -->'+after);
-  assert.equal((await register()).written,1);
+  assert.equal(await register(),'Installed.');
   const time=(await stat(path)).mtimeMs;
-  assert.equal((await register()).written,0);
+  assert.equal(await register(),'Already installed.');
   assert.equal((await stat(path)).mtimeMs,time);
-  assert.match(await read(),/skills_writing\(\)/);
+  assert.match(await read(),/categories\/writing\.md/);
   await s.call('edit_category',{id:'writing',description:'Writing tasks',tool:false,markdown:'long guide'});
   const data=await read();
   assert.ok(data.startsWith(before)&&data.endsWith(after));
   assert.doesNotMatch(data,/(?<!\r)\n|hidden|private details|long guide/);
-  assert.match(data,/skills_category\(\{"id":"writing"\}\).*Writing tasks/);
-  assert.match(data,/demo \[high\]/);
+  assert.match(data,/categories\/writing\.md\)\s+Writing tasks/);
+  assert.match(data,/High: demo\./);
+  assert.doesNotMatch(data,/demo\/SKILL\.md/);
   assert.match(data,/SKILLS\.md/);
   assert.deepEqual(JSON.parse(await readFile(s.config)).agentFiles,[path]);
   const manual=JSON.parse(await readFile(s.config));
@@ -253,8 +269,7 @@ test('agent files use literal paths, preserve user text and drop missing registr
   await mkdir(join(s.dir,'skills','demo'),{recursive:true});
   await writeFile(join(s.dir,'skills','demo','SKILL.md'),'Guide');
   const result=await s.call('update',{skill:'demo'});
-  assert.equal(result.agents.removed,1);
-  assert.deepEqual(result.sources,[{skills:['demo','hidden'],status:'local'}]);
+  assert.equal(result,'Up to date.');
   assert.deepEqual(JSON.parse(await readFile(s.config)).agentFiles,[]);
   await assert.rejects(read(),{code:'ENOENT'});
   assert.equal(await readFile(moved,'utf8'),updated);

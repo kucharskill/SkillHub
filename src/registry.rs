@@ -68,6 +68,16 @@ pub struct Skill {
     pub priority: Priority,
 }
 
+impl Priority {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::High => "High",
+            Self::Medium => "Medium",
+            Self::Low => "Low",
+        }
+    }
+}
+
 pub fn valid_id(s: &str) -> bool {
     s.split('-').all(|part| {
         !part.is_empty()

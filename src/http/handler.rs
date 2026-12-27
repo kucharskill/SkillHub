@@ -115,26 +115,37 @@ impl ServerHandler for Handler {
         let mut group = String::new();
         let mut operation = tool.clone();
         let args = params.arguments.as_ref();
+        let arg = |k: &str| args.and_then(|m| m.get(k)).and_then(|v| v.as_str());
+        let mut alias = None;
         if tool == "skills_read" {
-            if let Some((alias, _)) = args
-                .and_then(|m| m.get("uri"))
-                .and_then(|v| v.as_str())
+            if let Some((id, path)) = arg("uri")
                 .and_then(|s| s.strip_prefix("skill://skillhub/"))
                 .and_then(|s| s.split_once('/'))
-                && let Ok((_, reg)) = self.hub.profile.store.load()
-                && let Some(s) = reg.skills.iter().find(|s| s.id == alias)
             {
-                group = s.category.clone();
-                operation = s.id.clone();
+                if id == "categories"
+                    && let Some(key) = path
+                        .strip_suffix(".md")
+                        .filter(|k| crate::registry::valid_id(k))
+                {
+                    group = key.to_owned()
+                } else {
+                    alias = Some(id)
+                }
             }
-        } else if tool == "skills_category" {
-            if let Some(id) = args.and_then(|m| m.get("id")).and_then(|v| v.as_str()) {
+        } else if tool == "skills_catalog" {
+            if let Some(id) = arg("category") {
                 group = safe(id).to_owned()
             }
-        } else if let Some(id) = tool.strip_prefix("skills_")
-            && id != "catalog"
+            alias = arg("skill")
+        } else if let Some(id) = tool.strip_prefix("skills_for_") {
+            group = id.to_owned()
+        }
+        if let Some(id) = alias
+            && let Ok((_, reg)) = self.hub.profile.store.load()
+            && let Some(s) = reg.skills.iter().find(|s| s.id == id)
         {
-            group = id.to_owned();
+            group = s.category.clone();
+            operation = s.id.clone()
         }
         let label = format!("{group} {operation}");
         let op = dashboard::begin_targets(|| [(group.clone(), operation.clone())]);

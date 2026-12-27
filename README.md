@@ -20,15 +20,21 @@ Open Skill Hub in the Windows notification area. Use **Copy URL** and **Copy tok
 
 ## Read the included skill
 
-1. Call `skills_catalog` with `{}`. The initial catalog lists Browser, Development and Documents.
-2. Call `skills_development` with `{}` to see the available entries.
+1. Use the summary in your agent instructions if available. Otherwise, call `skills_catalog` with `{}` to list Browser, Development and Documents.
+2. Call `skills_for_development` with `{}` or `skills_catalog` with `{"category":"development"}` to see the available entries.
 3. Call `skills_read` with the following arguments to read the local Tailwind CSS guide.
 
 ```json
 {"uri":"skill://skillhub/tailwindcss/SKILL.md"}
 ```
 
-The guide links to the Tailwind CSS 3 and 4 entries. Allow the first background sync to finish before opening them. For published files, pass any full URI in the returned `references` map to `skills_read` to open a linked Markdown file.
+The guide links to the Tailwind CSS 3 and 4 entries. Allow the first background sync to finish before opening them. For a known alias, call `skills_catalog` with `{"skill":"tailwindcss"}` to open the guide directly. Published guides list linked Markdown files under **Skill Hub references**. Pass a listed URI to `skills_read`.
+
+### Updating an existing MCP client
+
+Reconnect to refresh the tool list. Replace `skills_<category>` with `skills_for_<category>` and `skills_category({"id":"documents"})` with `skills_catalog({"category":"documents"})`. You can also call `skills_read` with `{"uri":"skill://skillhub/categories/documents.md"}`. Both alternatives work when the category tool is disabled.
+
+Read the single text block in `content[0].text` instead of `structuredContent`. Catalogs, categories and guides use Markdown. Registration details from `get_skill` are JSON text. Catalog edits return short confirmations with the affected URI. Check `isError` for failures.
 
 ## Manage the catalog
 
@@ -40,7 +46,7 @@ Put a local skill in `skills/demo/SKILL.md` beside the executable. Call `add_ski
 {"id":"demo","source":"./skills/demo","category":"examples"}
 ```
 
-Call `skills_category` with `{"id":"examples"}` to see the new category. Use `edit_skill` to set the priority to `high`, `medium` (default) or `low`. Setting `hidden` to true keeps an entry accessible by URI while omitting it from category listings. Use `get_skill` to inspect a registration and `delete_skill` to remove it without deleting files.
+Call `skills_catalog` with `{"category":"examples"}` to see the new category. Use `edit_skill` to set the priority to `high`, `medium` (default) or `low`. Setting `hidden` to true keeps an entry accessible by URI while omitting it from category listings. Use `get_skill` to inspect a registration and `delete_skill` to remove it without deleting files.
 
 Use `edit_category` to set a name, description, inline Markdown or the `tool` flag. Removing these settings with `delete_category` keeps assigned skills. Clients that cache tool lists may need to reconnect.
 
@@ -48,13 +54,13 @@ Use `edit_category` to set a name, description, inline Markdown or the `tool` fl
 
 Use a system Git installation for HTTPS repositories (optional `#ref`). For `npm:@playwright/cli` and `composer:laravel/boost`, Skill Hub uses Bun through CLI Hub. It downloads its own copy of CLI Hub if necessary. Composer runs through `php-cli-runtime@latest`. Only configure sources and runtimes you trust.
 
-Automatic checks start in the background and run at most once per 24 hours per remote source. Set `SKILLHUB_DISABLE_AUTO_SYNC=1` to skip automatic source checks. Call `update` with `{}` to force a check, `{"skill":"wordcraft"}` for one source or `{"category":"documents"}` for a category. Each distinct source is checked once per call, including all aliases sharing it. Check `ok` and the individual source results for failures.
+Automatic checks start in the background and run at most once per 24 hours per remote source. Set `SKILLHUB_DISABLE_AUTO_SYNC=1` to skip automatic source checks. Call `update` with `{}` to force a check, `{"skill":"wordcraft"}` for one source or `{"category":"documents"}` for a category. Each distinct source is checked once per call, including all aliases sharing it. The result summarizes updates and identifies any failed sources by alias.
 
 The working copies under `%TEMP%/skillhub/sources` can be rebuilt. Skill Hub checks each entry, its configured fallback if needed, and relative Markdown links before replacing a source snapshot in the profile. A failed check keeps the last working snapshot. Local skills are read directly. Some Laravel Boost rules are available only as Blade templates. Skill Hub labels these and returns their text without rendering them.
 
 ## Keep a short catalog in agent instructions
 
-Create or choose an existing UTF-8 Markdown file. Call `agent_install` with its absolute path, for example `{"path":"C:/Work/AGENTS.md"}`. This grants Skill Hub permission to keep one section between `<!-- SKILLHUB_START -->` and `<!-- SKILLHUB_END -->` current. It contains category summaries, visible aliases, priorities and guidance for keeping project favorites in `SKILLS.md`. Full skill descriptions and category instructions are available on demand.
+Create or choose an existing UTF-8 Markdown file. Call `agent_install` with its absolute path, for example `{"path":"C:/Work/AGENTS.md"}`. This grants Skill Hub permission to keep one section between `<!-- SKILLHUB_START -->` and `<!-- SKILLHUB_END -->` current. It contains category links, visible aliases grouped by priority and guidance for keeping project favorites in `SKILLS.md`. Full skill descriptions and category instructions are available on demand.
 
 The `agentFiles` array stores the supplied paths. Skill Hub refreshes the section at startup, on catalog edits and on `update`. Manual configuration edits take effect on the next catalog request. Missing files are dropped from the list. Skill Hub does not search for moved files, recreate them or follow filesystem links. To stop updates, remove the path from the array. To register a moved file, call `agent_install` again with the new path.
 
