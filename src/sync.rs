@@ -190,16 +190,8 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
         let uri = format!("skill://skillhub/{}/{request}", s.id);
         let rendered = sections::suggest(store, reg, &rendered);
         let body = sections::select(&uri, fragment, rendered)?;
-        let kind = match fragment {
-            "" => "Full document",
-            "toc" => "Table of contents",
-            _ => "Section",
-        };
-        Some(format!(
-            "{location}Content: {kind}  \nSize: {} characters, {} lines (full source)\n\n---\n\n{body}",
-            md.chars().count(),
-            md.lines().count()
-        ))
+        let header = sections::metadata(md, &s.id, raw, fragment, &uri)?;
+        Some(format!("{location}{header}\n\n---\n\n{body}"))
     };
     let decoded = percent_encoding::percent_decode_str(raw)
         .decode_utf8()
@@ -272,13 +264,7 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
     };
     let file = locate(entry)?;
     let physical = checked(&file)?;
-    let mut md = fs::read_to_string(&physical).ok()?;
-    if template(&file) {
-        md.insert_str(
-            0,
-            "> Laravel Boost Blade template (unrendered). Check version conditions before use.\n\n",
-        )
-    }
+    let md = fs::read_to_string(&physical).ok()?;
     if matches!(mode, Mode::Source) {
         return Some(md);
     }
@@ -286,6 +272,11 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
     if matches!(mode, Mode::Rendered) {
         return Some(rendered);
     }
+    let notice = if template(&file) {
+        "> Laravel Boost Blade template (unrendered). Check version conditions before use.\n\n"
+    } else {
+        ""
+    };
     let base = checked(entry)?;
     let local = display_path(base.parent()?);
     let document = display_path(&physical);
@@ -293,7 +284,7 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
         &md,
         rendered,
         format!(
-            "Local root: {local}  \nLocal file: {document}\n\nResolve skill scripts and assets against the local root. Use skills_read for skill:// URIs.\n\n"
+            "Local root: {local}  \nLocal file: {document}\n\nResolve skill scripts and assets against the local root. Use skills_read for skill:// URIs.\n\n{notice}"
         ),
     )
 }

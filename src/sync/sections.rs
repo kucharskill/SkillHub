@@ -11,9 +11,11 @@ fn parser(md: &str) -> Parser<'_> {
 }
 
 fn large(md: &str) -> bool {
-    md.len() > LIMIT
-        && md.chars().nth(LIMIT).is_some()
-        && parser(md).any(|event| matches!(event, Event::Start(Tag::Heading { .. })))
+    md.len() > LIMIT && md.chars().nth(LIMIT).is_some() && has_heading(md)
+}
+
+fn has_heading(md: &str) -> bool {
+    parser(md).any(|event| matches!(event, Event::Start(Tag::Heading { .. })))
 }
 
 pub fn hint(store: &Store, skill: &Skill, path: &str) -> &'static str {
@@ -195,12 +197,68 @@ pub(super) fn select(uri: &str, fragment: &str, md: String) -> Option<String> {
     let fragment = percent_encoding::percent_decode_str(fragment)
         .decode_utf8()
         .ok()?;
+    let range = section_range(&list, &fragment, md.len())?;
+    Some(md[range].to_owned())
+}
+
+fn section_range(list: &[Heading], slug: &str, len: usize) -> Option<std::ops::Range<usize>> {
     let mut iter = list.iter();
-    let h = iter.find(|h| h.slug == fragment)?;
+    let h = iter.find(|h| h.slug == slug)?;
     let end = iter
         .find(|next| next.level <= h.level)
-        .map_or(md.len(), |next| next.start);
-    Some(md[h.start..end].to_owned())
+        .map_or(len, |next| next.start);
+    Some(h.start..end)
+}
+
+// Count the original text, before expanding Markdown references into skill URIs.
+pub(super) fn metadata(
+    source: &str,
+    id: &str,
+    path: &str,
+    fragment: &str,
+    uri: &str,
+) -> Option<String> {
+    let size = |text: &str| {
+        format!(
+            "{} characters, {} lines",
+            text.chars().count(),
+            text.lines().count()
+        )
+    };
+    let document = size(source);
+    if fragment == "toc" {
+        return Some(format!(
+            "Content: Table of contents  \nDocument size: {document}"
+        ));
+    }
+    let toc = format!("[Table of contents]({uri}#toc)");
+    if fragment.is_empty() {
+        let mut header = format!("Content: Full document  \nDocument size: {document}");
+        if has_heading(source) {
+            write!(header, "\n\n{toc}").unwrap();
+        }
+        return Some(header);
+    }
+    let slug = percent_encoding::percent_decode_str(fragment)
+        .decode_utf8()
+        .ok()?;
+    let range = section_range(&headings(source), &slug, source.len())?;
+    let first = source[..range.start]
+        .bytes()
+        .filter(|&b| b == b'\n')
+        .count()
+        + 1;
+    let section = &source[range];
+    let last = first + section.lines().count() - 1;
+    let file = if path == "SKILL.md" {
+        format!("{id}.md")
+    } else {
+        format!("{id}/{path}")
+    };
+    Some(format!(
+        "Content: Section  \nSection: {file}#{slug}  \nSection size: {}  \nSource lines: {first}-{last}  \nDocument size: {document}\n\n{toc}  \n[Full document]({uri})",
+        size(section)
+    ))
 }
 
 #[cfg(test)]
