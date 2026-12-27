@@ -231,6 +231,30 @@ test('legacy YAML migration and manual changes are reflected on the next request
   assert.equal(await call('skills_for_documents'),view);
 });
 
+test('agent instructions give executable examples without dynamic category tools',async t=>{
+  const {dir,call,tools}=await server(t,{
+    skills:[{id:'wordcraft',category:'documents',source:'./skills/demo'}],
+    categories:{documents:{tool:false,markdown:'Document preferences'}}
+  });
+  const path=join(dir,'AGENTS.md');
+  await mkdir(join(dir,'skills','demo'),{recursive:true});
+  await writeFile(join(dir,'skills','demo','SKILL.md'),'WordCraft guide');
+  await writeFile(path,'# Project\n');
+  await call('agent_install',{path});
+  const instructions=await readFile(path,'utf8');
+  assert.match(instructions,/Resolve all `skill:\/\/skillhub\/` URIs using the `skillhub` MCP server/);
+  assert.doesNotMatch(instructions,/skills_for_/);
+  assert.ok(!(await tools()).some(tool=>tool.name==='skills_for_documents'));
+  const results=[];
+  for(const [,name,args] of instructions.matchAll(/`(skills_read|skills_catalog)\((\{[^}]+\})\)`/g)){
+    results.push(await call(name,JSON.parse(args)));
+  }
+  assert.equal(results.length,3);
+  assert.match(results[0],/Document preferences/);
+  assert.equal(results[1],results[0]);
+  assert.equal(results[2],'WordCraft guide');
+});
+
 test('agent files use literal paths, preserve user text and drop missing registrations',async t=>{
   const s=await server(t,{skills:[
     {id:'demo',source:'./skills/demo',category:'writing',priority:'high',description:'private details'},

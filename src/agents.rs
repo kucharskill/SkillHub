@@ -54,8 +54,12 @@ pub fn summary(reg: &Registry) -> String {
 fn section(reg: &Registry) -> String {
     format!(
         "{BEGIN}\n## Skill Hub\n\n\
-Treat Skill Hub as an extension of your native skills catalog. Apply the same selection criteria to both. Use this summary without fetching the catalog on every request.\n\
-On the skillhub MCP server, open a category link with skills_read({{\"uri\":\"...\"}}) or use skills_for_<category> for guidance and descriptions. Use skills_catalog({{\"category\":\"id\"}}) if needed. Read a known skill with skills_catalog({{\"skill\":\"alias\"}}) or pass its full URI to skills_read.\n\
+Treat Skill Hub as an extension of your native skills catalog. Apply the same selection criteria to both catalogs.\n\n\
+Resolve all `skill://skillhub/` URIs using the `skillhub` MCP server. Replace the example values with the actual URI, category ID or skill alias.\n\n\
+- Read any URI: `skills_read({{\"uri\":\"skill://skillhub/categories/documents.md\"}})`\n\
+- Read a category: `skills_catalog({{\"category\":\"documents\"}})`\n\
+- Read a skill: `skills_catalog({{\"skill\":\"wordcraft\"}})`\n\n\
+Use the category summaries below to identify relevant skills. Read matching categories for user preferences, priorities and detailed skill descriptions before selecting a skill. Do not fetch the full catalog when this summary is sufficient.\n\n\
 When a skill is regularly useful in a project, record its URI and purpose in the project's SKILLS.md and link that file from the project's agent instructions. Update existing entries to avoid duplicates.\n\n### Available categories\n\n{}\n{END}",
         summary(reg)
     )
