@@ -11,7 +11,7 @@ pub fn get(url: &str, output: &mut dyn Write, limit: usize, deadline: Instant) -
     runtime.block_on(async {
         let client = reqwest::Client::builder()
             .https_only(!cfg!(test) || url.starts_with("https:"))
-            .user_agent(concat!("mcphub-launcher/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("skill-hub/", env!("CARGO_PKG_VERSION")))
             .build()
             .map_err(io::Error::other)?;
         let mut response = client

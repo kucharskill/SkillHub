@@ -6,7 +6,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub struct Store(pub PathBuf);
+pub struct Store {
+    pub base: PathBuf,
+    pub data: PathBuf,
+}
 
 fn save(path: &Path, bytes: &[u8], create: bool) -> std::io::Result<()> {
     let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
@@ -26,11 +29,11 @@ fn save(path: &Path, bytes: &[u8], create: bool) -> std::io::Result<()> {
 }
 impl Store {
     pub fn path(&self) -> PathBuf {
-        self.0.join("skillhub.yaml")
+        self.base.join("skillhub.yaml")
     }
     pub fn init(&self) -> std::io::Result<()> {
         if !self.path().try_exists()? {
-            let skill = self.0.join("skills/tailwindcss/SKILL.md");
+            let skill = self.base.join("skills/tailwindcss/SKILL.md");
             fs::create_dir_all(skill.parent().unwrap())?;
             save(
                 &skill,
@@ -54,7 +57,7 @@ impl Store {
             .create(true)
             .truncate(false)
             .write(true)
-            .open(self.0.join(".skillhub.lock"))
+            .open(self.base.join(".skillhub.lock"))
             .map_err(|e| e.to_string())?;
         lock.try_lock()
             .map_err(|_| "Another configuration change is in progress")?;
@@ -128,7 +131,10 @@ mod tests {
     fn restart_preserves_overrides_and_local_files() {
         fs::create_dir_all(".tmp").unwrap();
         let temp = tempfile::tempdir_in(".tmp").unwrap();
-        let store = Store(temp.path().to_owned());
+        let store = Store {
+            base: temp.path().to_owned(),
+            data: temp.path().join("data"),
+        };
         store.init().unwrap();
         let local = temp.path().join("skills/tailwindcss/SKILL.md");
         fs::write(&local, "custom").unwrap();
@@ -138,7 +144,10 @@ mod tests {
                 json!({"id":"documents","name":"My docs","description":null}),
             )
             .unwrap();
-        let next = Store(temp.path().to_owned());
+        let next = Store {
+            base: temp.path().to_owned(),
+            data: temp.path().join("data"),
+        };
         next.init().unwrap();
         let (_, reg) = next.load().unwrap();
         let views = reg.views();
@@ -158,7 +167,10 @@ mod tests {
     fn invalid_config_is_never_reseeded_or_overwritten() {
         fs::create_dir_all(".tmp").unwrap();
         let temp = tempfile::tempdir_in(".tmp").unwrap();
-        let store = Store(temp.path().to_owned());
+        let store = Store {
+            base: temp.path().to_owned(),
+            data: temp.path().join("data"),
+        };
         for yaml in ["skills: []\nskills: []", "skills: invalid", "skills: ["] {
             fs::write(store.path(), yaml).unwrap();
             store.init().unwrap();

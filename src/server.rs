@@ -1,10 +1,8 @@
-mod registry;
-mod store;
-use registry::{Category, Registry, Skill};
-use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt, model::*, service::RequestContext};
+use crate::registry::{Category, Registry, Skill};
+use crate::store::Store;
+use rmcp::{ErrorData, RoleServer, ServerHandler, model::*, service::RequestContext};
 use serde_json::{Value, json};
 use std::sync::Arc;
-use store::Store;
 
 fn tool(name: &str, description: &str, schema: Value) -> Tool {
     Tool::new(
@@ -18,6 +16,11 @@ fn tools(reg: &Registry) -> Vec<Tool> {
     let id = json!({"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false});
     let uri = json!({"type":"object","properties":{"uri":{"type":"string"}},"required":["uri"],"additionalProperties":false});
     let mut list = vec![
+        tool(
+            "logs",
+            "Read recent Skill Hub diagnostics.",
+            json!(schemars::schema_for!(crate::diagnostics::Query)),
+        ),
         tool(
             "skills_catalog",
             "List categories and visible skill aliases by priority.",
@@ -114,7 +117,7 @@ impl Store {
                     .find(|s| s.id == alias)
                     .ok_or("Unknown skill")?;
                 let md = s
-                    .read(&self.0, path)
+                    .read(self, path)
                     .ok_or("File unavailable. The skill must be local or already published.")?;
                 json!({"uri":uri,"markdown":md})
             }
@@ -131,7 +134,7 @@ impl Store {
                     .filter(|v| v.tool || name == "skills_category")
                     .ok_or("Unknown or disabled category tool")?;
                 json!({"id":key,"name":view.name,"description":view.description,"markdown":view.markdown,
-                    "skills":view.skills.iter().map(|s|s.listing(&self.0)).collect::<Vec<_>>()})
+                    "skills":view.skills.iter().map(|s|s.listing(self)).collect::<Vec<_>>()})
             }
         };
         Ok((result, false))
@@ -159,6 +162,16 @@ impl ServerHandler for Store {
         ctx: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let args = Value::Object(p.arguments.unwrap_or_default());
+        if p.name == "logs" {
+            let q = serde_json::from_value(args)
+                .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?;
+            return Ok(CallToolResponse::Complete(
+                match crate::diagnostics::read(q).await {
+                    Ok(s) => CallToolResult::success(vec![ContentBlock::text(s)]),
+                    Err(e) => CallToolResult::error(vec![ContentBlock::text(e)]),
+                },
+            ));
+        }
         let reply = match self.dispatch(&p.name, args) {
             Ok((value, changed)) => {
                 if changed {
@@ -170,34 +183,4 @@ impl ServerHandler for Store {
         };
         Ok(CallToolResponse::Complete(reply))
     }
-}
-
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    match std::env::args().nth(1).as_deref() {
-        Some("--schema") => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&schemars::schema_for!(Registry))?
-            );
-            return Ok(());
-        }
-        Some("--help" | "-h") => {
-            println!(
-                "skill-hub [--schema]\nStart MCP on stdio using skillhub.yaml beside the executable or print its JSON schema."
-            );
-            return Ok(());
-        }
-        None => (),
-        _ => return Err("Unknown argument. Use --help.".into()),
-    }
-    let store = Store(std::env::current_exe()?.parent().unwrap().to_path_buf());
-    store.init()?;
-    store.load()?;
-    store
-        .serve(rmcp::transport::stdio())
-        .await?
-        .waiting()
-        .await?;
-    Ok(())
 }

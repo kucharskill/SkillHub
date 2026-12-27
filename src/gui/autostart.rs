@@ -7,7 +7,7 @@ use windows_sys::{
     core::w,
 };
 const KEY: *const u16 = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const NAME: *const u16 = w!("MCPHubLauncher");
+const NAME: *const u16 = w!("SkillHub");
 
 fn command() -> io::Result<Vec<u16>> {
     let exe = std::env::current_exe()?;

@@ -31,18 +31,3 @@ pub(crate) async fn chub() -> io::Result<Command> {
     })
     .await?
 }
-
-pub(crate) async fn command() -> io::Result<Command> {
-    #[cfg(windows)]
-    let mut cmd = chub().await?;
-    #[cfg(windows)]
-    cmd.arg("bunx");
-    #[cfg(not(windows))]
-    let mut cmd = {
-        let mut cmd = Command::new("bun");
-        cmd.arg("x");
-        cmd
-    };
-    cmd.args(["--bun", "--ignore-scripts", "@samanhappy/mcphub@latest"]);
-    Ok(cmd)
-}

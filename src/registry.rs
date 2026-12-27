@@ -1,15 +1,21 @@
+use crate::store::Store;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    path::Path,
 };
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Registry {
+    #[serde(rename = "httpPort")]
+    pub http_port: Option<u16>,
+    #[serde(rename = "profileBackupDir")]
+    pub backup_dir: Option<String>,
+    #[serde(rename = "updatePath")]
+    pub update_path: Option<String>,
     #[serde(default)]
     pub categories: BTreeMap<String, Option<Category>>,
     pub skills: Vec<Skill>,
@@ -51,7 +57,7 @@ pub struct Skill {
     pub fallback: Option<String>,
     /// Assigning a new id creates a category. Reserved ids are catalog, category and read.
     #[schemars(regex(pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"))]
-    category: String,
+    pub category: String,
     description: Option<String>,
     category_description: Option<String>,
     #[serde(default)]
@@ -163,25 +169,25 @@ impl Registry {
 }
 
 impl Skill {
-    fn root(&self, base: &Path) -> Option<(std::path::PathBuf, bool)> {
+    fn root(&self, store: &Store) -> Option<(std::path::PathBuf, bool)> {
         if self.source.starts_with("./") {
-            let local = base.join(&self.source).canonicalize().ok()?;
-            let allowed = base.canonicalize().ok()?.join("skills");
+            let local = store.base.join(&self.source).canonicalize().ok()?;
+            let allowed = store.base.canonicalize().ok()?.join("skills");
             if !local.starts_with(&allowed) || local == allowed {
                 return None;
             }
             Some((local, false))
         } else {
-            let published = base.join("data/published/skillhub").canonicalize().ok()?;
+            let published = store.data.join("published/skillhub").canonicalize().ok()?;
             let dir = published.join(&self.id).canonicalize().ok()?;
             dir.starts_with(published).then_some((dir, true))
         }
     }
-    pub fn read(&self, base: &Path, path: &str) -> Option<String> {
+    pub fn read(&self, store: &Store, path: &str) -> Option<String> {
         if !valid_path(path) {
             return None;
         }
-        let (root, published) = self.root(base)?;
+        let (root, published) = self.root(store)?;
         let read = |file: &str| {
             let p = root.join(file).canonicalize().ok()?;
             if !p.starts_with(&root) || !p.is_file() {
@@ -195,12 +201,12 @@ impl Skill {
         read(self.entry.as_deref().unwrap_or("SKILL.md"))
             .or_else(|| read(self.fallback.as_deref()?))
     }
-    pub fn listing(&self, base: &Path) -> Value {
+    pub fn listing(&self, store: &Store) -> Value {
         let description = text(&self.category_description)
             .or_else(|| text(&self.description))
             .map(String::from)
             .or_else(|| {
-                let md = self.read(base, "SKILL.md")?.replace("\r\n", "\n");
+                let md = self.read(store, "SKILL.md")?.replace("\r\n", "\n");
                 let (header, _) = md
                     .trim_start_matches('\u{feff}')
                     .strip_prefix("---\n")?

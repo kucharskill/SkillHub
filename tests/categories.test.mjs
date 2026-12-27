@@ -3,62 +3,139 @@ import {spawn,execFileSync} from 'node:child_process';
 import {once} from 'node:events';
 import {mkdir, mkdtemp, copyFile, readFile, writeFile, rm, readdir} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
-import {createInterface} from 'node:readline';
+import {createServer} from 'node:net';
+import {setTimeout as delay} from 'node:timers/promises';
 import test from 'node:test';
 
 const binary = process.platform === 'win32' ? 'skill-hub.exe' : 'skill-hub';
+const legacy='2025-11-25', modern='2026-07-28';
+const info={name:'catalog-test',version:'1'};
 
-async function server(t, yaml) {
-  await mkdir('.tmp', {recursive:true});
-  const dir = await mkdtemp(resolve('.tmp/categories-'));
-  const exe = join(dir,binary);
-  const config = join(dir,'skillhub.yaml');
-  let stop;
-  t.after(async () => {
-    try { await stop?.(); }
-    finally { await rm(dir,{recursive:true,force:true,maxRetries:3}); }
-  });
-  await copyFile(process.env.SKILL_HUB_BINARY || join('target','debug',binary), exe);
-  if (yaml) await writeFile(config,yaml);
-  const schema = JSON.parse(execFileSync(exe,['--schema'],{encoding:'utf8'}));
-  assert.deepEqual(schema.required,['skills']);
-  const child = spawn(exe,[],{stdio:['pipe','pipe','inherit']});
-  const closed = once(child,'close');
-  stop = async () => {
-    child.stdin.end();
-    const timer = setTimeout(()=>child.kill(),3000);
-    try {assert.equal((await closed)[0],0)} finally {clearTimeout(timer)}
-  };
-  const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
-  let seq=0;
-  async function rpc(method,params={},notification=false){
-    const id=notification?undefined:++seq;
-    child.stdin.write(JSON.stringify({jsonrpc:'2.0',id,method,params})+'\n');
-    if(notification)return;
-    for(;;){
-      const {value,done}=await lines.next();
-      assert.ok(!done,'MCP server exited before replying');
-      const response=JSON.parse(value);
-      if(response.id===undefined)continue;
-      assert.equal(response.id,id);
-      assert.ok(!response.error,JSON.stringify(response.error));
-      return response.result;
-    }
+async function server(t,yaml,{occupied=false,custom=false,gui=false}={}) {
+  await mkdir('.tmp',{recursive:true});
+  const dir=await mkdtemp(resolve('.tmp/categories-'));
+  const exe=join(dir,binary);
+  const config=join(dir,'skillhub.yaml');
+  const profile=join(dir,custom?'custom-profile':'data');
+  const env={...process.env,TEMP:dir,TMP:dir,TMPDIR:dir,SKILLHUB_LOG:'summary'};
+  let child, closed, blocker, url, token, seq=0, stderr='';
+  async function stop(){
+    if(child && child.exitCode===null && !child.signalCode)child.kill();
+    await closed;
   }
-  const init=await rpc('initialize',{protocolVersion:'2025-11-25',capabilities:{},clientInfo:{name:'catalog-test',version:'1'}});
+  t.after(async()=>{
+    await stop();
+    blocker?.close();
+    await rm(dir,{recursive:true,force:true,maxRetries:4});
+  });
+  await copyFile(process.env.SKILL_HUB_BINARY || join('target','debug',binary),exe);
+  if(yaml)await writeFile(config,yaml);
+  const schema=JSON.parse(execFileSync(exe,['--schema'],{encoding:'utf8',env}));
+  assert.deepEqual(schema.required,['skills']);
+  const reserve=createServer();
+  reserve.listen(0,'127.0.0.1');
+  await once(reserve,'listening');
+  const preferred=reserve.address().port;
+  if(occupied)blocker=reserve;
+  else await new Promise(done=>reserve.close(done));
+  const args=[...(gui?[]:['--headless']),'--http-port',String(preferred)];
+  if(custom)args.push('--profile-dir',profile);
+  const headers={'content-type':'application/json',accept:'application/json, text/event-stream'};
+  async function start(){
+    child=spawn(exe,args,{env,windowsHide:true,stdio:['ignore','ignore','pipe']});
+    closed=once(child,'close');
+    child.stderr.on('data',data=>{stderr+=data});
+    for(let i=0;i<200;i++){
+      if(child.exitCode!==null)assert.fail(stderr);
+      let runtime;
+      try{runtime=JSON.parse(await readFile(join(profile,'runtime.json'),'utf8'))}catch{}
+      if(runtime?.pid===child.pid){
+        if(occupied)assert.notEqual(runtime.port,preferred);
+        else assert.equal(runtime.port,preferred);
+        url='http://127.0.0.1:'+runtime.port+'/mcp';
+        token=JSON.parse(await readFile(join(profile,'http-token.json'),'utf8'));
+        headers.authorization='Bearer '+token;
+        return;
+      }
+      await delay(25);
+    }
+    assert.fail('No runtime descriptor: '+stderr);
+  }
+  await start();
+  async function rpc(method,params={},version=legacy){
+    const extra={...headers};
+    if(version===modern){
+      delete extra['mcp-session-id'];
+      extra['mcp-protocol-version']=version;
+      extra['mcp-method']=method;
+      if(params.name) extra['mcp-name']=params.name;
+      params={...params,_meta:{'io.modelcontextprotocol/protocolVersion':modern,'io.modelcontextprotocol/clientInfo':info,'io.modelcontextprotocol/clientCapabilities':{}}};
+    }
+    const notification=method.startsWith('notifications/');
+    const id=notification?undefined:++seq;
+    const r=await fetch(url,{headers:extra,method:'POST',signal:AbortSignal.timeout(6000),
+      body:JSON.stringify({jsonrpc:'2.0',id,method,params})});
+    if(!r.ok)assert.fail(method+' '+r.status+' '+await r.text());
+    if(notification)return;
+    if(method==='initialize'){
+      headers['mcp-session-id']=r.headers.get('mcp-session-id');
+      assert.ok(headers['mcp-session-id']);
+      headers['mcp-protocol-version']=legacy;
+    }
+    const body=await r.text();
+    const messages=body.startsWith('{')?[JSON.parse(body)]:body.split('\n').filter(l=>l.startsWith('data:') && l.slice(5).trim()).map(l=>JSON.parse(l.slice(5)));
+    const reply=messages.find(m=>m.id===id);
+    assert.ok(reply && !reply.error,body);
+    return reply.result;
+  }
+  const init=await rpc('initialize',{protocolVersion:legacy,capabilities:{},clientInfo:info});
   assert.equal(init.serverInfo.name,'skillhub');
-  await rpc('notifications/initialized',{},true);
+  await rpc('notifications/initialized');
   async function call(name,args={},fail=false){
     const r=await rpc('tools/call',{name,arguments:args});
     assert.equal(Boolean(r.isError),fail,JSON.stringify(r.content));
     return r.structuredContent;
   }
-  return {dir,config,call,tools:async()=> (await rpc('tools/list')).tools};
+  return {dir,config,profile,call,rpc,headers,url,tools:async()=> (await rpc('tools/list')).tools,
+    duplicate:()=>execFileSync(exe,args,{env,timeout:5000,stdio:['ignore','pipe','pipe']}).toString().trim()===token,
+    restart:async()=>{const prev=token;await stop();await start();assert.ok(prev===token)}};
 }
 
+test('loopback authentication, port fallback, single instance and restored session',async t=>{
+  const s=await server(t,'skills: []\n',{occupied:true});
+  assert.equal((await fetch(s.url)).status,401);
+  assert.equal((await fetch(s.url,{headers:{...s.headers,origin:'https://example.org'}})).status,403);
+  assert.ok(s.duplicate());
+  assert.ok((await s.rpc('server/discover',{},modern)).supportedVersions.includes(modern));
+  assert.ok((await s.rpc('tools/list',{},modern)).tools.some(x=>x.name==='skills_catalog'));
+  const modernCatalog=await s.rpc('tools/call',{name:'skills_catalog',arguments:{}},modern);
+  assert.ok(JSON.stringify(modernCatalog).includes('categories'));
+  await s.call('add_category',{id:'demo'});
+  await s.restart();
+  assert.equal((await s.call('skills_demo')).name,'Demo');
+  const logs=await s.rpc('tools/call',{name:'logs',arguments:{}});
+  assert.ok(JSON.parse(logs.content[0].text).events.length);
+});
+
+test('custom profile isolates publications and preserves a byte-exact settings backup',async t=>{
+  const yaml='profileBackupDir: ./backup\nskills:\n  - id: demo\n    source: npm:demo\n    category: files\n';
+  const s=await server(t,yaml,{custom:true});
+  const file=join(s.profile,'published','skillhub','demo');
+  await mkdir(file,{recursive:true});
+  await writeFile(join(file,'SKILL.md'),'Custom profile');
+  assert.equal((await s.call('skills_read',{uri:'skill://skillhub/demo/SKILL.md'})).markdown,'Custom profile');
+  assert.equal(await readFile(join(s.dir,'backup','skillhub.yaml'),'utf8'),yaml);
+  assert.ok(!(await readdir(s.dir)).includes('data'));
+});
+
+test('Windows tray startup serves MCP without stdin',{skip:process.platform!=='win32'},async t=>{
+  const s=await server(t,'skills: []\n',{gui:true});
+  await delay(900);
+  assert.deepEqual((await s.call('skills_catalog')).categories,[]);
+});
 test('standalone defaults, summary, full category and local URI',async t=>{
   const {call,dir,tools}=await server(t);
-  assert.deepEqual((await readdir(dir)).sort(),[binary,'skillhub.yaml','skills'].sort());
+  assert.deepEqual((await readdir(dir)).sort(),['data',binary,'skill-hub.lock','skillhub.yaml','skills','skill-hub'].sort());
   const summary=await call('skills_catalog');
   assert.equal(summary.categories.length,3);
   assert.equal(summary.categories.flatMap(c=>c.skills).length,6);

@@ -77,7 +77,7 @@ pub fn bind(hub: &Hub, preferred: u16) -> io::Result<Option<Listener>> {
     let install = exe
         .parent()
         .ok_or_else(|| io::Error::other("Missing installation directory"))?;
-    let executable = lock_file(install, "mcphub-launcher.lock")?;
+    let executable = lock_file(install, "skill-hub.lock")?;
     match executable.try_lock() {
         Ok(()) => {}
         Err(TryLockError::WouldBlock) => {
@@ -87,11 +87,6 @@ pub fn bind(hub: &Hub, preferred: u16) -> io::Result<Option<Listener>> {
         Err(e) => return Err(e.into()),
     }
     let token = hub.profile.http_token(true)?;
-    let preferred = if preferred == hub.profile.port {
-        0
-    } else {
-        preferred
-    };
     let socket = match std::net::TcpListener::bind(("127.0.0.1", preferred)) {
         Ok(l) => l,
         Err(e)

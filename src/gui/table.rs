@@ -34,7 +34,7 @@ impl Table {
                 position: dpi(16, 118),
                 size: dpi(1008, 382),
                 columns: &[
-                    ("Integration / Operation", 445),
+                    ("Category / Skill", 445),
                     ("Last use", 103),
                     ("OK", 74),
                     ("Errors", 80),

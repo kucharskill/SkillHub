@@ -1,171 +1,150 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
-#[cfg(windows)]
-mod gui;
-#[cfg(windows)]
-fn headless() -> bool {
-    std::env::args_os().any(|a| a == "--headless")
-}
-mod catalog;
 mod dashboard;
 mod diagnostics;
+#[cfg(windows)]
+mod gui;
 mod http;
 mod hub;
 #[cfg(windows)]
 mod install_cleanup;
 mod profile;
+mod registry;
+mod server;
 mod settings;
-mod startup;
-mod tools;
+mod store;
 #[cfg(windows)]
 mod update;
 mod usage;
-
 use hub::Hub;
 use profile::Profile;
 use std::{
     env,
     io::{self, Write},
     path::PathBuf,
+    sync::Arc,
 };
+use store::Store;
+
+#[cfg(windows)]
+fn headless() -> bool {
+    env::args_os().any(|a| a == "--headless")
+}
 
 #[derive(Default)]
 struct Options {
     profile_dir: Option<PathBuf>,
-    port: Option<u16>,
-    launch_hub: bool,
-    restart_hub: bool,
     http_port: Option<u16>,
+    relaunch: bool,
 }
 
 fn options() -> Result<Option<Options>, Box<dyn std::error::Error>> {
-    let mut options = Options::default();
+    let mut o = Options::default();
     let mut args = env::args_os().skip(1);
-    while let Some(arg) = args.next() {
-        match arg.to_str() {
-            Some("--help" | "-h") => {
+    while let Some(a) = args.next() {
+        match a.to_str() {
+            Some("--headless") => {}
+            Some("--relaunch") => o.relaunch = true,
+            Some("--profile-dir") => {
+                o.profile_dir = Some(args.next().ok_or("Missing profile path")?.into())
+            }
+            Some("--http-port" | "--port") => {
+                o.http_port = Some(
+                    args.next()
+                        .and_then(|a| a.to_str()?.parse().ok())
+                        .filter(|p| *p > 0)
+                        .ok_or("Expected a port between 1 and 65535")?,
+                )
+            }
+            Some("--schema") => {
                 writeln!(
                     io::stdout().lock(),
-                    "Usage: mcphub-launcher [--profile-dir PATH] [--port PORT] [--http-port PORT] [--headless] [--restart-hub]\n--restart-hub interrupts all MCP operations and clears tool catalogs."
+                    "{}",
+                    serde_json::to_string_pretty(&schemars::schema_for!(registry::Registry))?
                 )?;
                 return Ok(None);
             }
-            Some("--profile-dir") => {
-                options.profile_dir =
-                    Some(args.next().ok_or("--profile-dir requires a path")?.into())
+            Some("--help" | "-h") => {
+                writeln!(
+                    io::stdout().lock(),
+                    "Usage: skill-hub [--headless] [--profile-dir PATH] [--http-port PORT] [--schema]\nStreamable HTTP on http://127.0.0.1:{}/mcp by default. Headless mode prints the bearer token.",
+                    settings::HTTP_PORT
+                )?;
+                return Ok(None);
             }
-            // Existing scheduled commands may still pass the old flag.
-            Some("--http-only" | "--headless" | "--relaunch") => {}
-            Some("--port" | "--http-port") => {
-                let port = args
-                    .next()
-                    .and_then(|value| value.to_str()?.parse::<u16>().ok())
-                    .filter(|port| *port != 0)
-                    .ok_or("Port must be a number between 1 and 65535")?;
-                if arg == "--port" {
-                    options.port = Some(port);
-                } else {
-                    options.http_port = Some(port);
-                }
-            }
-            Some("--restart-hub") => options.restart_hub = true,
-            Some("--launch-hub") => options.launch_hub = true,
-            _ => return Err("Unknown argument. See --help.".into()),
+            _ => return Err("Unknown argument. Use --help.".into()),
         }
     }
-    if options.restart_hub && (options.launch_hub || options.http_port.is_some()) {
-        return Err("--restart-hub cannot be combined with server modes".into());
-    }
-    Ok(Some(options))
+    Ok(Some(o))
 }
-
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let Some(options) = options()? else {
-        return Ok(());
+    let Some(o) = options()? else { return Ok(()) };
+    let dir = o.profile_dir.unwrap_or(profile::default_dir()?);
+    std::fs::create_dir_all(&dir)?;
+    let dir = dir.canonicalize()?;
+    if dir.join("mcp_settings.json").exists() {
+        return Err("Refusing to use an MCP Hub profile".into());
+    }
+    let store = Store {
+        data: dir.clone(),
+        base: env::current_exe()?
+            .parent()
+            .ok_or("Missing installation directory")?
+            .to_owned(),
     };
-    let dir = match options.profile_dir {
-        Some(dir) => dir,
-        None => profile::default_dir()?,
+    store.init()?;
+    let (_, cfg) = store.load()?;
+    let port = o.http_port.or(cfg.http_port).unwrap_or(settings::HTTP_PORT);
+    if port == 0 {
+        return Err("Invalid httpPort".into());
+    }
+    let usage = Arc::new(usage::Usage::open(&dir));
+    let hub = Hub {
+        profile: Arc::new(Profile { dir, store }),
+        usage,
     };
-    let config = env::current_exe()?.with_file_name(settings::CONFIG);
-    let settings = profile::read_json(&config).unwrap_or_default();
-    let (hub_port, http_port) = settings::ports(&settings);
-    let mut profile = Profile::open(dir, options.port.unwrap_or(hub_port))?;
-    profile.backup_dir = settings["profileBackupDir"]
-        .as_str()
-        .filter(|s| !s.trim().is_empty())
-        .map(|path| config.with_file_name(path));
-    let hub = Hub::new(profile)?;
     #[cfg(windows)]
-    {
-        // A detached runtime must not keep the caller's redirected pipes open.
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
-        for handle in [
-            io::stdin().as_raw_handle(),
-            io::stdout().as_raw_handle(),
-            io::stderr().as_raw_handle(),
-        ] {
-            if !handle.is_null() && handle != windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
-                unsafe {
-                    SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
-                }
-            }
-        }
-    }
-    if options.restart_hub {
-        writeln!(
-            io::stdout().lock(),
-            "{}",
-            hub.restart().await.map_err(io::Error::other)?
-        )?;
-        return Ok(());
-    }
-    if options.launch_hub {
-        hub.launch().await.map_err(io::Error::other)?;
-        return Ok(());
-    }
-    #[cfg(windows)]
-    if env::args_os().any(|a| a == "--relaunch") {
+    if o.relaunch {
         gui::wait_for_exit(&hub.profile.dir)?;
     }
-    let Some(listener) = http::bind(&hub, options.http_port.unwrap_or(http_port))? else {
+    let Some(listener) = http::bind(&hub, port)? else {
         return Ok(());
     };
-    #[cfg(windows)]
-    let _update = update::start();
     diagnostics::start(&hub.profile.dir);
-    hub.usage.start();
-    hub.profile.backup().await;
-    if let Err(error) = hub.jobs.all(&hub.profile).await {
-        diagnostics::record(serde_json::json!({"event":"startup.failed","error":error}));
-        eprintln!("{error}");
+    if let Some(path) = cfg.backup_dir.filter(|p| !p.trim().is_empty())
+        && let Err(e) = hub.profile.backup(&path)
+    {
+        diagnostics::record(serde_json::json!({"event":"profile.backup_failed"}));
+        eprintln!("Cannot back up skillhub.yaml: {e}");
     }
-    let background = hub.clone();
-    tokio::spawn(async move {
-        if let Err(error) = background.ready().await {
-            if dashboard::active() {
-                dashboard::event("hub/start", true)
-            } else {
-                eprintln!("MCPHub startup: {error}");
+    #[cfg(windows)]
+    let _update = cfg
+        .update_path
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .and_then(|_| update::start());
+    hub.usage.start();
+    #[cfg(windows)]
+    if cfg
+        .skills
+        .iter()
+        .any(|s| s.source.starts_with("npm:") || s.source.starts_with("composer:"))
+    {
+        tokio::spawn(async {
+            if let Err(e) = hub::runtime::chub().await {
+                diagnostics::record(serde_json::json!({"event":"runtime.unavailable"}));
+                eprintln!("Cannot prepare CLI Hub: {e}");
             }
-            return;
-        }
-        // A shared MCPHub may already be running when the launcher starts.
-        #[cfg(windows)]
-        if let Err(error) = hub::runtime::command().await {
-            eprintln!("Cannot prepare CLI Hub: {error}");
-        }
-    });
+        });
+    }
     listener.serve(hub).await?;
     Ok(())
 }
-
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let result = run().await;
     diagnostics::record(serde_json::json!({"event":"shutdown","error":result.is_err()}));
     if let Err(error) = result {
-        eprintln!("mcphub-launcher: {error}");
+        eprintln!("skill-hub: {error}");
         #[cfg(windows)]
         if env::args_os().len() == 1 {
             gui::error(&error.to_string());

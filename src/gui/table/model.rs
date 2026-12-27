@@ -101,21 +101,21 @@ pub fn rows(
     let unused = Row::default();
     for (prefix, mut group) in groups {
         let open = expanded.contains(prefix);
-        let integration = inventory.get(prefix);
-        let tools = integration.and_then(|i| i.tools.as_ref());
+        let category = inventory.get(prefix);
+        let tools = category.and_then(|i| i.tools.as_ref());
         let mark = if open { "▼" } else { "▶" };
         let label = if prefix.is_empty() {
-            "MCP Hub Launcher".to_owned()
+            "Skill Hub".to_owned()
         } else {
             let count = tools.map_or_else(|| "no cache".to_owned(), |t| t.len().to_string());
-            let status = match integration {
+            let status = match category {
                 None => " · history",
-                Some(i) if i.disabled => " · disabled",
+                Some(i) if i.disabled => " · category tool off",
                 _ => "",
             };
             format!("{prefix} ({count}){status}")
         };
-        let tip = integration.map_or("", |i| i.description.as_str());
+        let tip = category.map_or("", |i| i.description.as_str());
         lines.push(Line::new(
             (prefix.into(), None),
             format!("{mark}  {label}"),
@@ -148,11 +148,11 @@ pub fn rows(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gui::inventory::Integration;
+    use crate::gui::inventory::Category;
     #[test]
     fn cached_tools_merge_with_activity_without_counting_catalog_requests_as_tools() {
         let mut state = State::default();
-        for (op, ok, order, ms) in [("get_tools", 2, 3, 40), ("find", 12, 2, 100)] {
+        for (op, ok, order, ms) in [("skills_category", 2, 3, 40), ("find", 12, 2, 100)] {
             state.rows.insert(
                 ("notes".into(), op.into()),
                 Row {
@@ -166,10 +166,10 @@ mod tests {
             );
         }
         let mut inventory = Inventory::new();
-        inventory.insert("empty".into(), Integration::default());
+        inventory.insert("empty".into(), Category::default());
         inventory.insert(
             "notes".into(),
-            Integration {
+            Category {
                 tools: Some(BTreeMap::from([
                     ("find".into(), "Find notes".into()),
                     ("write".into(), String::new()),
@@ -190,7 +190,7 @@ mod tests {
         let expanded = HashSet::from(["notes".into()]);
         let open = rows(&state, &inventory, &expanded, sort);
         assert_eq!(open.len(), 5);
-        assert_eq!(open[1].id.1.as_deref(), Some("get_tools"));
+        assert_eq!(open[1].id.1.as_deref(), Some("skills_category"));
         assert_eq!(open[2].tip, "Find notes");
         assert!(open[3].cells[1..].iter().all(String::is_empty));
         let by_count = rows(

@@ -15,7 +15,7 @@ use winsafe::{
     gui::{self, Horz, Vert, dpi, dpi_x, dpi_y},
     prelude::*,
 };
-const TITLE: &str = "MCP Hub Launcher";
+const TITLE: &str = "Skill Hub";
 
 pub fn error(message: &str) {
     let _ = w::HWND::NULL.MessageBox(message, TITLE, co::MB::ICONERROR);
@@ -154,7 +154,7 @@ fn run(port: u16, hub: Hub) -> w::AnyResult<()> {
             ..Default::default()
         },
     );
-    let restart = button("Restart launcher", 908, 514, Vert::Repos);
+    let restart = button("Restart Skill Hub", 908, 514, Vert::Repos);
     let win = wnd.clone();
     let check = auto.clone();
     wnd.on().wm_create(move |_| {
@@ -248,25 +248,15 @@ fn run(port: u16, hub: Hub) -> w::AnyResult<()> {
             Ok(0)
         });
     let win = wnd.clone();
-    let build = option_env!("MCPHUB_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
+    let build = option_env!("SKILLHUB_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
     wnd.on().wm_timer(1, move || {
         if !win.hwnd().IsWindowVisible() {
             return Ok(());
         }
         let state = dashboard::snapshot();
         let t = started.elapsed().as_secs();
-        let backend = if hub.verified() {
-            format!("127.0.0.1:{}", hub.current_port())
-        } else {
-            "Waiting for connection".into()
-        };
         let uptime = format!("{:02}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60);
-        let cache = format!(
-            "{} hits / {} misses / {} last_known",
-            state.hits, state.misses, state.last_known
-        );
-        let info =
-            format!("MCPHub     {backend}          Uptime   {uptime}          Cache   {cache}");
+        let info = format!("Skill Hub     Streamable HTTP          Uptime   {uptime}");
         status.hwnd().SetWindowText(&info)?;
         resources.hwnd().SetWindowText(&state.resources)?;
         counts.hwnd().SetWindowText(&state.summary())?;

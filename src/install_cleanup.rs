@@ -1,4 +1,4 @@
-pub const LOCK_FILE: &str = ".install.lock";
+pub const LOCK_FILE: &str = ".skill-hub-install.lock";
 
 pub fn clean(directory: &std::path::Path) {
     use std::fs;
@@ -32,13 +32,13 @@ pub fn lock(directory: &std::path::Path) -> std::io::Result<std::fs::File> {
 }
 
 fn staging_name(name: &str) -> bool {
-    name.strip_prefix("mcphub-launcher.new-")
+    name.strip_prefix("skill-hub.new-")
         .and_then(|name| name.strip_suffix(".exe"))
         .is_some_and(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 fn retired_name(name: &str) -> bool {
-    name.strip_prefix("mcphub-launcher.old-")
+    name.strip_prefix("skill-hub.old-")
         .and_then(|name| name.strip_suffix(".exe"))
         .is_some_and(|id| id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
@@ -49,16 +49,16 @@ mod tests {
     #[test]
     fn cleanup_accepts_only_exact_installer_backup_names() {
         assert!(staging_name(
-            "mcphub-launcher.new-0123456789abcdef0123456789abcdef.exe"
+            "skill-hub.new-0123456789abcdef0123456789abcdef.exe"
         ));
         assert!(retired_name(
-            "mcphub-launcher.old-0123456789abcdef0123456789abcdef.exe"
+            "skill-hub.old-0123456789abcdef0123456789abcdef.exe"
         ));
         for name in [
-            "mcphub-launcher.exe",
+            "skill-hub.exe",
             "other.old-0123456789abcdef0123456789abcdef.exe",
-            "mcphub-launcher.old-not-a-guid.exe",
-            "mcphub-launcher.old-0123456789abcdef0123456789abcdef.exe.bak",
+            "skill-hub.old-not-a-guid.exe",
+            "skill-hub.old-0123456789abcdef0123456789abcdef.exe.bak",
         ] {
             assert!(!retired_name(name));
         }

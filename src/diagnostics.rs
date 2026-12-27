@@ -1,5 +1,4 @@
 use jiff::Timestamp;
-use rmcp::model::CallToolRequestParams;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -25,10 +24,10 @@ pub fn start(profile: &Path) {
         Sha256::digest(profile.as_os_str().as_encoded_bytes())
     );
     let folder = env::temp_dir()
-        .join("mcphub-launcher")
+        .join("skill-hub")
         .join("logs")
         .join(&hash[..16]);
-    let mode = env::var("MCPHUB_STDIO_LOG").unwrap_or_else(|_| "full".into());
+    let mode = env::var("SKILLHUB_LOG").unwrap_or_else(|_| "summary".into());
     let stem = format!("{}_{}", std::process::id(), now.strftime("%Y%m%d%H%M%S"));
     let files = (|| {
         if mode == "off" {
@@ -48,7 +47,7 @@ pub fn start(profile: &Path) {
         files: Mutex::new(files),
     });
     event(
-        json!({"event":"startup","version":option_env!("MCPHUB_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))}),
+        json!({"event":"startup","version":option_env!("SKILLHUB_RELEASE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))}),
         || {
             let vars: BTreeMap<_, _> = env::vars_os()
                 .map(|(k, v)| {
@@ -121,22 +120,16 @@ fn event(mut summary: Value, details: impl FnOnce() -> Value) {
 }
 
 pub fn record(summary: Value) {
-    if let Some(name) = summary["event"]
-        .as_str()
-        .filter(|n| n.starts_with("cache."))
-    {
-        crate::dashboard::cache(name);
-    }
     event(summary, || Value::Null)
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Query {
     limit: Option<usize>,
     hours: Option<u32>,
     before: Option<String>,
-    prefix: Option<String>,
+    category: Option<String>,
     tool: Option<String>,
 }
 
@@ -235,33 +228,10 @@ fn recent(log: &Log, q: Query) -> Result<String, String> {
 
 impl Query {
     fn matches(&self, row: &Value) -> bool {
-        fn strings(v: &Value) -> impl Iterator<Item = &str> {
-            v.as_str()
-                .into_iter()
-                .chain(v.as_array().into_iter().flatten().filter_map(Value::as_str))
-        }
-        let names = || strings(&row["tool"]).chain(strings(&row["tools"]));
-        self.tool
-            .as_ref()
-            .is_none_or(|t| names().any(|name| name == t))
-            && self.prefix.as_ref().is_none_or(|p| {
-                row["server"] == *p
-                    || strings(&row["prefix"]).any(|s| s == p)
-                    || names()
-                        .any(|name| name.split_once('.').is_some_and(|(prefix, _)| prefix == p))
-            })
+        self.tool.as_ref().is_none_or(|t| row["tool"] == *t)
+            && self
+                .category
+                .as_ref()
+                .is_none_or(|id| row["category"] == *id)
     }
-}
-
-// Record routing metadata only. Native server configs and tool payloads can contain secrets.
-pub fn request(id: u64, tool: &str, params: &CallToolRequestParams) {
-    let mut row = json!({"event":"request","id":id,"method":"tools/call","tool":tool});
-    if let Some(args) = &params.arguments {
-        for field in ["prefix", "server", "tools"] {
-            if let Some(value) = args.get(field) {
-                row[field] = value.clone();
-            }
-        }
-    }
-    record(row);
 }

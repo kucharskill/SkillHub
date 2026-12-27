@@ -39,7 +39,7 @@ pub fn status() -> &'static str {
 }
 pub fn start() -> Option<Guard> {
     let executable = std::env::current_exe().ok()?;
-    if executable.file_name()? != "mcphub-launcher.exe" {
+    if executable.file_name()? != "skill-hub.exe" {
         return None;
     }
     let directory = executable.parent()?.to_path_buf();
@@ -48,7 +48,7 @@ pub fn start() -> Option<Guard> {
     let deadline = Instant::now() + UPDATE_BUDGET;
     STATUS.store(1, Ordering::Release);
     std::thread::Builder::new()
-        .name("mcp-update".into())
+        .name("skill-hub-update".into())
         .spawn(move || {
             let state = match attempt(&directory, &cancel, deadline, http::get) {
                 Ok(true) => 3,
@@ -181,23 +181,28 @@ fn attempt(
         .as_str()
         .ok_or_else(|| io::Error::other("invalid updatePath"))?;
     let path = directory.join(source);
-    let local = if source == API || source.contains("://") {
+    let local = if source == API {
         None
     } else {
+        if source.contains("://") || source.trim().is_empty() {
+            return Err(io::Error::other("Unsupported updatePath"));
+        }
         path.metadata()
             .ok()
             .filter(|m| m.is_file() && (1..=MAX_SIZE as u64).contains(&m.len()))
-            .and_then(|_| digest(&path).ok())
+            .map(|_| digest(&path))
+            .transpose()?
+            .ok_or_else(|| io::Error::other("Missing local update"))
+            .map(Some)?
     };
     let (expected, url) = match local {
         Some(sha) => (sha, None),
         None => {
-            let (sha, url) =
-                github_asset("MCPHubLauncher", "mcphub-launcher.exe", &mut get, deadline)?;
+            let (sha, url) = github_asset("SkillHub", "skill-hub.exe", &mut get, deadline)?;
             (sha, Some(url))
         }
     };
-    if expected == digest(&directory.join("mcphub-launcher.exe"))? {
+    if expected == digest(&directory.join("skill-hub.exe"))? {
         return Ok(false);
     }
     remaining(deadline)?;
@@ -215,7 +220,7 @@ fn attempt(
 
 fn staging(directory: &Path) -> (String, Incoming) {
     let id = uuid::Uuid::new_v4().simple().to_string();
-    let incoming = Incoming(directory.join(format!("mcphub-launcher.new-{id}.exe")));
+    let incoming = Incoming(directory.join(format!("skill-hub.new-{id}.exe")));
     (id, incoming)
 }
 
@@ -232,8 +237,8 @@ fn replace(
     if *cancelled {
         return Ok(());
     }
-    let target = directory.join("mcphub-launcher.exe");
-    let backup = directory.join(format!("mcphub-launcher.old-{id}.exe"));
+    let target = directory.join("skill-hub.exe");
+    let backup = directory.join(format!("skill-hub.old-{id}.exe"));
     // Once the swap begins, always finish it or roll back.
     remaining(deadline)?;
     fs::rename(&target, &backup)?;

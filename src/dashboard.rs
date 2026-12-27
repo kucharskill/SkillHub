@@ -27,11 +27,8 @@ pub(crate) struct State {
     pub(crate) rows: HashMap<Key, Row>,
     totals: Row,
     pub(crate) sequence: u64,
-    pub(crate) hits: u64,
-    pub(crate) misses: u64,
-    pub(crate) last_known: u64,
     pub(crate) resources: String,
-    integrations: Option<usize>,
+    categories: Option<usize>,
 }
 impl Row {
     fn finish(&mut self, error: bool, duration: Option<Duration>) {
@@ -97,15 +94,6 @@ fn update(f: impl FnOnce(&mut State)) {
         f(&mut state.lock().unwrap());
     }
 }
-pub fn cache(event: &str) {
-    update(|s| match event {
-        "cache.hit" => s.hits += 1,
-        "cache.miss" => s.misses += 1,
-        "cache.last_known" => s.last_known += 1,
-        _ => {}
-    })
-}
-
 pub struct Activity(Option<(Vec<Key>, Instant)>);
 pub fn begin(name: &str) -> Activity {
     begin_targets(|| [(String::new(), name.to_owned())])
@@ -142,16 +130,17 @@ pub fn event(name: &str, error: bool) {
 
 #[cfg(windows)]
 pub fn sample(hub: &crate::hub::Hub) {
-    if let Ok((ram, count, summary)) = processes::snapshot(hub) {
+    if let Ok((ram, count, summary)) = processes::snapshot() {
         if active() {
-            let integrations = hub
+            let categories = hub
                 .profile
-                .registrations()
+                .store
+                .load()
                 .ok()
-                .map(|servers| servers.len());
+                .map(|(_, reg)| reg.views().len());
             update(|s| {
                 s.resources = summary;
-                s.integrations = integrations;
+                s.categories = categories;
             })
         } else {
             eprintln!(
@@ -180,10 +169,10 @@ impl State {
         let (ok, err, active) = (self.totals.ok, self.totals.errors, self.totals.running);
         let avg = duration(self.totals.average().as_secs_f64() * 1000.);
         let n = self
-            .integrations
+            .categories
             .map_or_else(|| "-".into(), |v| v.to_string());
         format!(
-            "Events     {ok} OK       {err} errors       {active} running       Average   {avg}       Integrations   {n}"
+            "Events     {ok} OK       {err} errors       {active} running       Average   {avg}       Categories   {n}"
         )
     }
 }

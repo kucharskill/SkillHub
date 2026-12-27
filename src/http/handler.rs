@@ -1,5 +1,5 @@
 use super::{now, sessions};
-use crate::{dashboard, hub::Hub, tools::Gateway};
+use crate::{dashboard, hub::Hub};
 use rmcp::{
     ErrorData, RoleServer, ServerHandler,
     model::{
@@ -18,19 +18,13 @@ use std::{
 };
 use uuid::Uuid;
 pub(super) struct Handler {
-    gateway: Gateway,
+    hub: Hub,
     sessions: Arc<sessions::Store>,
 }
 
 impl Handler {
     pub(super) fn new(hub: Hub, sessions: Arc<sessions::Store>) -> Self {
-        Self {
-            gateway: Gateway {
-                hub,
-                session: Uuid::new_v4(),
-            },
-            sessions,
-        }
+        Self { hub, sessions }
     }
 }
 
@@ -48,64 +42,10 @@ fn safe(name: &str) -> &str {
     }
 }
 
-// Attribute a batch to each integration once, without inspecting tool arguments.
-fn targets(name: &str, args: Option<&rmcp::model::JsonObject>) -> Vec<(String, String)> {
-    use crate::tools::{server_name, split_name};
-    let mut operation = safe(name);
-    let mut prefixes = std::collections::BTreeSet::new();
-    if let Some(args) = args {
-        let field = |key: &str| args.get(key).and_then(|v| v.as_str());
-        match name {
-            "call" => {
-                if let Some((prefix, tool)) = field("tool").and_then(|s| split_name(s).ok()) {
-                    prefixes.insert(prefix);
-                    operation = safe(tool);
-                }
-            }
-            "get_tools" => {
-                if let Some(prefix) = field("prefix").and_then(|s| server_name(s).ok()) {
-                    prefixes.insert(prefix);
-                }
-                for key in ["prefix", "tools"] {
-                    if let Some(items) = args.get(key).and_then(|v| v.as_array()) {
-                        for value in items.iter().filter_map(|v| v.as_str()) {
-                            let prefix = if key == "tools" {
-                                split_name(value).map(|p| p.0)
-                            } else {
-                                server_name(value)
-                            };
-                            if let Ok(prefix) = prefix {
-                                prefixes.insert(prefix);
-                                if prefixes.len() >= 1024 {
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            "add_integration" | "get_integration" | "edit_integration" | "delete_integration"
-            | "reload_integration" => {
-                if let Some(server) = field("server").and_then(|s| server_name(s).ok()) {
-                    prefixes.insert(server);
-                }
-            }
-            _ => {}
-        }
-    }
-    if prefixes.is_empty() {
-        prefixes.insert("");
-    }
-    prefixes
-        .into_iter()
-        .map(|prefix| (prefix.to_owned(), operation.to_owned()))
-        .collect()
-}
-
 type Context = RequestContext<RoleServer>;
 impl ServerHandler for Handler {
     fn get_info(&self) -> ServerConfig {
-        self.gateway.get_info()
+        self.hub.profile.store.get_info()
     }
     async fn initialize(
         &self,
@@ -116,7 +56,7 @@ impl ServerHandler for Handler {
             eprintln!("{} initialize", now());
         }
         let op = dashboard::begin("initialize");
-        let result = self.gateway.initialize(params, ctx).await;
+        let result = self.hub.profile.store.initialize(params, ctx).await;
         op.end(result.is_err());
         result
     }
@@ -125,7 +65,7 @@ impl ServerHandler for Handler {
             eprintln!("{} server/discover", now());
         }
         let op = dashboard::begin("server/discover");
-        let result = self.gateway.discover(ctx).await;
+        let result = self.hub.profile.store.discover(ctx).await;
         op.end(result.is_err());
         result
     }
@@ -134,7 +74,7 @@ impl ServerHandler for Handler {
             eprintln!("{} ping", now());
         }
         let op = dashboard::begin("ping");
-        let result = self.gateway.ping(ctx).await;
+        let result = self.hub.profile.store.ping(ctx).await;
         op.end(result.is_err());
         result
     }
@@ -148,7 +88,7 @@ impl ServerHandler for Handler {
         } else {
             eprintln!("{} notifications/cancelled", now());
         }
-        self.gateway.on_cancelled(n, ctx).await
+        self.hub.profile.store.on_cancelled(n, ctx).await
     }
     async fn list_tools(
         &self,
@@ -159,7 +99,7 @@ impl ServerHandler for Handler {
             eprintln!("{} tools/list", now());
         }
         let op = dashboard::begin("tools/list");
-        let result = self.gateway.list_tools(p, ctx).await;
+        let result = self.hub.profile.store.list_tools(p, ctx).await;
         op.end(result.is_err());
         result
     }
@@ -170,36 +110,42 @@ impl ServerHandler for Handler {
     ) -> Result<CallToolResponse, ErrorData> {
         let id = SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let start = Instant::now();
-        let label = {
-            let name = params.name.as_ref();
-            let target = match name {
-                "call" => "tool",
-                "get_tools" => "prefix",
-                _ => "server",
-            };
-            let target = params
-                .arguments
-                .as_ref()
-                .and_then(|a| a.get(target))
+
+        let tool = safe(&params.name).to_owned();
+        let mut group = String::new();
+        let mut operation = tool.clone();
+        let args = params.arguments.as_ref();
+        if tool == "skills_read" {
+            if let Some((alias, _)) = args
+                .and_then(|m| m.get("uri"))
                 .and_then(|v| v.as_str())
-                .map(safe)
-                .unwrap_or("");
-            format!("{} {}", safe(name), target).trim_end().to_owned()
-        };
-        let tool = label
-            .strip_prefix("call ")
-            .unwrap_or_else(|| safe(params.name.as_ref()))
-            .to_owned();
-        let op =
-            dashboard::begin_targets(|| targets(params.name.as_ref(), params.arguments.as_ref()));
+                .and_then(|s| s.strip_prefix("skill://skillhub/"))
+                .and_then(|s| s.split_once('/'))
+                && let Ok((_, reg)) = self.hub.profile.store.load()
+                && let Some(s) = reg.skills.iter().find(|s| s.id == alias)
+            {
+                group = s.category.clone();
+                operation = s.id.clone();
+            }
+        } else if tool == "skills_category" {
+            if let Some(id) = args.and_then(|m| m.get("id")).and_then(|v| v.as_str()) {
+                group = safe(id).to_owned()
+            }
+        } else if let Some(id) = tool.strip_prefix("skills_")
+            && id != "catalog"
+        {
+            group = id.to_owned();
+        }
+        let label = format!("{group} {operation}");
+        let op = dashboard::begin_targets(|| [(group.clone(), operation.clone())]);
         if tool != "logs" {
-            crate::diagnostics::request(id, &tool, &params);
+            crate::diagnostics::record(
+                serde_json::json!({"event":"request","id":id,"method":"tools/call","tool":tool,"category":group}),
+            );
         }
         if !dashboard::active() {
             eprintln!("{} #{id} BEGIN {label}", now());
         }
-        // Only session-based requests have an ID validated by rmcp. Reuse it
-        // as the upstream state handle, including after a session restore.
         let session = context
             .protocol_version()
             .filter(|v| v.has_initialize())
@@ -207,11 +153,7 @@ impl ServerHandler for Handler {
             .and_then(|p| p.headers.get("mcp-session-id"))
             .and_then(|id| id.to_str().ok())
             .and_then(|id| Uuid::parse_str(id).ok());
-        let gateway = Gateway {
-            hub: self.gateway.hub.clone(),
-            session: session.unwrap_or(self.gateway.session),
-        };
-        let result = gateway.call_tool(params, context).await;
+        let result = self.hub.profile.store.call_tool(params, context).await;
         if let Some(id) = session {
             self.sessions.touch(&id.to_string()).await;
         }
@@ -221,9 +163,12 @@ impl ServerHandler for Handler {
             _ => "OK",
         };
         op.end(state == "ERROR");
+        if state == "OK" {
+            self.hub.usage.record(&group, &operation, 0, 0);
+        }
         if tool != "logs" {
             crate::diagnostics::record(
-                serde_json::json!({"event":"response","id":id,"tool":tool,"isError":state=="ERROR","durationMs":start.elapsed().as_millis()}),
+                serde_json::json!({"event":"response","category":group,"id":id,"tool":tool,"isError":state=="ERROR","durationMs":start.elapsed().as_millis()}),
             );
         }
         if !dashboard::active() {
@@ -234,53 +179,5 @@ impl ServerHandler for Handler {
             );
         }
         result
-    }
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::{Value, json};
-
-    #[test]
-    fn integration_and_operation_labels() {
-        let labels = |name: &str, args: Value| targets(name, args.as_object());
-        let key = |p: &str, op: &str| (p.to_owned(), op.to_owned());
-        assert_eq!(
-            labels(
-                "call",
-                json!({"tool":"a.run.extra","arguments":{"server":"private"}})
-            ),
-            [key("a", "run.extra")]
-        );
-        assert_eq!(
-            labels("get_tools", json!({"prefix":"a"})),
-            [key("a", "get_tools")]
-        );
-        for args in [
-            json!({"prefix":["a","b","a"]}),
-            json!({"tools":["a.one","b.two","a.two"]}),
-        ] {
-            assert_eq!(
-                labels("get_tools", args),
-                [key("a", "get_tools"), key("b", "get_tools")]
-            );
-        }
-        for name in [
-            "add_integration",
-            "get_integration",
-            "edit_integration",
-            "delete_integration",
-            "reload_integration",
-        ] {
-            assert_eq!(labels(name, json!({"server":"x-y"})), [key("x-y", name)]);
-        }
-        for (name, args) in [
-            ("get_tools", json!({})),
-            ("reload_integration", json!({"all":true})),
-            ("logs", json!({"tool":"x.y"})),
-            ("call", json!({"tool":"invalid"})),
-        ] {
-            assert_eq!(labels(name, args), [key("", name)]);
-        }
     }
 }

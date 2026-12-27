@@ -9,11 +9,11 @@ use std::{
 };
 
 #[derive(Default, Serialize, Deserialize)]
-struct Integration {
+struct Category {
     score: u8,
     tools: BTreeMap<String, u8>,
 }
-type Scores = BTreeMap<String, Integration>;
+type Scores = BTreeMap<String, Category>;
 
 struct Hit {
     server: String,
@@ -48,7 +48,6 @@ impl Hit {
 struct State {
     scores: Scores,
     dirty: bool,
-    sizes: BTreeMap<String, (std::time::SystemTime, usize)>,
 }
 pub struct Usage {
     dir: PathBuf,
@@ -62,22 +61,6 @@ impl Usage {
             state: Mutex::default(),
         }
     }
-    // Avoid decoding the same catalog on every call. Never wake a backend for statistics.
-    pub fn tool_count(&self, key: &str, read: impl FnOnce() -> usize) -> usize {
-        let file = self.dir.join("catalog").join(format!("{key}.json"));
-        let Ok(modified) = file.metadata().and_then(|m| m.modified()) else {
-            return 0;
-        };
-        let mut state = self.state.lock().unwrap();
-        if let Some(&(stamp, count)) = state.sizes.get(key)
-            && stamp == modified
-        {
-            return count;
-        }
-        let count = read();
-        state.sizes.insert(key.to_owned(), (modified, count));
-        count
-    }
     pub fn record(&self, server: &str, tool: &str, servers: usize, tools: usize) {
         let hit = Hit {
             server: server.into(),
@@ -89,6 +72,7 @@ impl Usage {
         hit.apply(&mut state.scores);
         state.dirty = true;
     }
+    #[cfg(test)]
     pub fn sort<T>(&self, items: &mut [T], server: Option<&str>, name: impl Fn(&T) -> &str) {
         let state = self.state.lock().unwrap();
         let score = |key: &str| {
@@ -179,7 +163,9 @@ mod tests {
     }
     #[test]
     fn regenerates_missing_or_invalid_scores_and_restores_rank() {
-        let dir = Path::new(".tmp").join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir_all(".tmp").unwrap();
+        let temp = tempfile::tempdir_in(".tmp").unwrap();
+        let dir = temp.path().to_owned();
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("usage.json");
         for bad in [None, Some("{"), Some(r#"{"x":true}"#)] {

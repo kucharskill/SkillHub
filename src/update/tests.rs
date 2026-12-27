@@ -6,24 +6,20 @@ use std::{
     net::TcpListener,
     sync::atomic::{AtomicUsize, Ordering},
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 fn deadline() -> Instant {
     Instant::now() + UPDATE_BUDGET
 }
-fn directory() -> PathBuf {
-    let id = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join(".tmp/native-update-tests")
-        .join(format!("{}-{id}", std::process::id()));
-    fs::create_dir_all(&directory).unwrap();
-    fs::write(directory.join("mcphub-launcher.exe"), b"old-image").unwrap();
+fn directory() -> tempfile::TempDir {
+    fs::create_dir_all(".tmp").unwrap();
+    let temp = tempfile::tempdir_in(".tmp").unwrap();
+    let directory = temp.path();
+    fs::write(directory.join("skill-hub.exe"), b"old-image").unwrap();
 
-    directory
+    save(directory, &json!({"updatePath":API,"skills":[]})).unwrap();
+    temp
 }
 fn save(directory: &Path, value: &Value) -> io::Result<()> {
     fs::write(directory.join(CONFIG), serde_json::to_vec(value)?)
@@ -32,8 +28,8 @@ fn state(dir: &Path) -> Value {
     crate::profile::read_json(&dir.join(CONFIG)).unwrap()
 }
 fn release(tag: &str) -> Value {
-    json!({"tag_name":tag,"id":123,"assets":[{"name":"mcphub-launcher.exe", "digest":format!("sha256:{:x}",Sha256::digest(b"new-image")),
-        "browser_download_url":"https://github.com/kucharskill/MCPHubLauncher/releases/download/v0.1.6-build.1/mcphub-launcher.exe"}]})
+    json!({"tag_name":tag,"id":123,"assets":[{"name":"skill-hub.exe", "digest":format!("sha256:{:x}",Sha256::digest(b"new-image")),
+        "browser_download_url":"https://github.com/kucharskill/SkillHub/releases/download/v0.1.6-build.1/skill-hub.exe"}]})
 }
 fn no_staging(directory: &Path) {
     assert!(!fs::read_dir(directory).unwrap().any(|entry| {
@@ -41,13 +37,14 @@ fn no_staging(directory: &Path) {
             .unwrap()
             .file_name()
             .to_string_lossy()
-            .starts_with("mcphub-launcher.new-")
+            .starts_with("skill-hub.new-")
     }));
 }
 
 #[test]
-fn fresh_installation_creates_config_and_checks_every_start() {
-    let directory = directory();
+fn explicit_release_feed_checks_every_start() {
+    let fixture = directory();
+    let directory = fixture.path().to_owned();
     for _ in 0..2 {
         let mut calls = 0;
         let result = attempt(
@@ -62,15 +59,13 @@ fn fresh_installation_creates_config_and_checks_every_start() {
         );
         assert!(result.is_err());
         assert_eq!(calls, 1);
-        assert_eq!(
-            state(&directory),
-            json!({"profileBackupDir":"","updatePath":API,"hubPort":31321,"httpPort":31322})
-        );
+        assert_eq!(state(&directory), json!({"updatePath":API,"skills":[]}));
     }
 }
 #[test]
 fn different_digest_downloads_and_replaces_the_image() {
-    let directory = directory();
+    let fixture = directory();
+    let directory = fixture.path().to_owned();
     let mut requests = 0;
     attempt(
         &directory,
@@ -88,7 +83,7 @@ fn different_digest_downloads_and_replaces_the_image() {
     .unwrap();
     assert_eq!(requests, 2);
     assert_eq!(
-        fs::read(directory.join("mcphub-launcher.exe")).unwrap(),
+        fs::read(directory.join("skill-hub.exe")).unwrap(),
         b"new-image"
     );
     let backups: Vec<_> = fs::read_dir(&directory)
@@ -98,22 +93,20 @@ fn different_digest_downloads_and_replaces_the_image() {
             entry
                 .file_name()
                 .to_string_lossy()
-                .starts_with("mcphub-launcher.old-")
+                .starts_with("skill-hub.old-")
         })
         .collect();
     assert_eq!(backups.len(), 1);
     assert_eq!(fs::read(backups[0].path()).unwrap(), b"old-image");
-    assert_eq!(
-        state(&directory),
-        json!({"profileBackupDir":"","updatePath":API,"hubPort":31321,"httpPort":31322})
-    );
+    assert_eq!(state(&directory), json!({"updatePath":API,"skills":[]}));
     no_staging(&directory);
 }
 
 #[test]
 fn matching_digest_skips_download_regardless_of_version() {
     for tag in ["v0.1.5-build.7", "v0.1.4", "v99.0.0"] {
-        let directory = directory();
+        let fixture = directory();
+        let directory = fixture.path().to_owned();
         let mut requests = 0;
         attempt(
             &directory,
@@ -124,14 +117,14 @@ fn matching_digest_skips_download_regardless_of_version() {
                 requests += 1;
                 let mut response = release(tag);
                 response["assets"][0]["digest"] =
-                    json!(digest(&directory.join("mcphub-launcher.exe")).unwrap());
+                    json!(digest(&directory.join("skill-hub.exe")).unwrap());
                 output.write_all(&serde_json::to_vec(&response).unwrap())
             },
         )
         .unwrap();
         assert_eq!(requests, 1);
         assert_eq!(
-            fs::read(directory.join("mcphub-launcher.exe")).unwrap(),
+            fs::read(directory.join("skill-hub.exe")).unwrap(),
             b"old-image"
         );
     }
@@ -139,7 +132,8 @@ fn matching_digest_skips_download_regardless_of_version() {
 
 #[test]
 fn busy_installer_lock_fails_immediately_without_network() {
-    let directory = directory();
+    let fixture = directory();
+    let directory = fixture.path().to_owned();
     let _lock = install_cleanup::lock(&directory).unwrap();
     let began = Instant::now();
     assert!(
@@ -156,7 +150,8 @@ fn busy_installer_lock_fails_immediately_without_network() {
 
 #[test]
 fn concurrent_starts_make_one_attempt_while_locked() {
-    let directory = directory();
+    let fixture = directory();
+    let directory = fixture.path().to_owned();
     let requests = Arc::new(AtomicUsize::new(0));
     let threads: Vec<_> = (0..10)
         .map(|_| {
@@ -172,7 +167,7 @@ fn concurrent_starts_make_one_attempt_while_locked() {
                         thread::sleep(Duration::from_millis(50));
                         let mut response = release("v0.1.5-build.7");
                         response["assets"][0]["digest"] =
-                            json!(digest(&directory.join("mcphub-launcher.exe")).unwrap());
+                            json!(digest(&directory.join("skill-hub.exe")).unwrap());
                         output.write_all(&serde_json::to_vec(&response).unwrap())
                     },
                 );
@@ -187,7 +182,8 @@ fn concurrent_starts_make_one_attempt_while_locked() {
 
 #[test]
 fn partial_download_failure_keeps_the_old_image() {
-    let directory = directory();
+    let fixture = directory();
+    let directory = fixture.path().to_owned();
     assert!(
         attempt(
             &directory,
@@ -205,7 +201,7 @@ fn partial_download_failure_keeps_the_old_image() {
         .is_err()
     );
     assert_eq!(
-        fs::read(directory.join("mcphub-launcher.exe")).unwrap(),
+        fs::read(directory.join("skill-hub.exe")).unwrap(),
         b"old-image"
     );
     no_staging(&directory);
@@ -215,7 +211,8 @@ fn partial_download_failure_keeps_the_old_image() {
 fn normal_exit_cancels_before_swap_and_locked_target_is_left_untouched() {
     use std::os::windows::fs::OpenOptionsExt;
     for cancel in [true, false] {
-        let directory = directory();
+        let fixture = directory();
+        let directory = fixture.path().to_owned();
         let held = if cancel {
             None
         } else {
@@ -223,7 +220,7 @@ fn normal_exit_cancels_before_swap_and_locked_target_is_left_untouched() {
                 fs::OpenOptions::new()
                     .read(true)
                     .share_mode(1)
-                    .open(directory.join("mcphub-launcher.exe"))
+                    .open(directory.join("skill-hub.exe"))
                     .unwrap(),
             )
         };
@@ -242,7 +239,7 @@ fn normal_exit_cancels_before_swap_and_locked_target_is_left_untouched() {
         assert_eq!(result.is_ok(), cancel);
         drop(held);
         assert_eq!(
-            fs::read(directory.join("mcphub-launcher.exe")).unwrap(),
+            fs::read(directory.join("skill-hub.exe")).unwrap(),
             b"old-image"
         );
         no_staging(&directory);
@@ -252,16 +249,17 @@ fn normal_exit_cancels_before_swap_and_locked_target_is_left_untouched() {
 #[test]
 fn invalid_release_response_preserves_the_image() {
     for response in [b"invalid JSON".to_vec(),serde_json::to_vec(&json!({"tag_name":"v0.1.6","assets":[]})).unwrap(),
-        serde_json::to_vec(&json!({"tag_name":"v0.1.6","assets":[{"name":"mcphub-launcher.exe","browser_download_url":"https://example.com/program.exe"}]})).unwrap()] {
-        let directory=directory();
+        serde_json::to_vec(&json!({"tag_name":"v0.1.6","assets":[{"name":"skill-hub.exe","browser_download_url":"https://example.com/program.exe"}]})).unwrap()] {
+        let fixture = directory(); let directory=fixture.path().to_owned();
         assert!(attempt(&directory, &Mutex::new(false),deadline(), |url,output,_, _|{assert_eq!(url,API);output.write_all(&response)}).is_err());
-        assert_eq!(fs::read(directory.join("mcphub-launcher.exe")).unwrap(),b"old-image");no_staging(&directory);
+        assert_eq!(fs::read(directory.join("skill-hub.exe")).unwrap(),b"old-image");no_staging(&directory);
     }
 }
 
 #[test]
 fn metadata_and_asset_share_a_deadline_and_late_files_are_discarded() {
-    let dir = directory();
+    let fixture = directory();
+    let dir = fixture.path().to_owned();
     let until = Instant::now() + Duration::from_millis(500);
     let mut calls = 0;
     let result = attempt(&dir, &Mutex::new(false), until, |url, out, _, end| {
@@ -275,10 +273,7 @@ fn metadata_and_asset_share_a_deadline_and_late_files_are_discarded() {
     });
     assert_eq!(calls, 2);
     assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut);
-    assert_eq!(
-        fs::read(dir.join("mcphub-launcher.exe")).unwrap(),
-        b"old-image"
-    );
+    assert_eq!(fs::read(dir.join("skill-hub.exe")).unwrap(), b"old-image");
     no_staging(&dir);
 }
 
@@ -361,7 +356,8 @@ fn native_http_streams_content_and_rejects_http_errors_and_oversized_responses()
 
 #[test]
 fn dropping_the_startup_guard_waits_only_for_the_swap_section() {
-    let directory = directory();
+    let fixture = directory();
+    let directory = fixture.path().to_owned();
     let flag = Arc::new(Mutex::new(false));
     let guard = Guard(flag.clone());
     let (entered_tx, entered_rx) = std::sync::mpsc::channel();
@@ -385,7 +381,7 @@ fn dropping_the_startup_guard_waits_only_for_the_swap_section() {
     resume_tx.send(()).unwrap();
     worker.join().unwrap().unwrap();
     assert_eq!(
-        fs::read(directory.join("mcphub-launcher.exe")).unwrap(),
+        fs::read(directory.join("skill-hub.exe")).unwrap(),
         b"old-image"
     );
     no_staging(&directory);
@@ -394,13 +390,11 @@ fn dropping_the_startup_guard_waits_only_for_the_swap_section() {
 #[test]
 #[ignore = "downloads the latest public GitHub executable through reqwest"]
 fn live_github_update() {
-    let directory = directory();
+    let fixture = directory();
+    let directory = fixture.path().to_owned();
     attempt(&directory, &Mutex::new(false), deadline(), http::get).unwrap();
-    assert_eq!(
-        state(&directory),
-        json!({"profileBackupDir":"","updatePath":API,"hubPort":31321,"httpPort":31322})
-    );
-    let file = fs::read(directory.join("mcphub-launcher.exe")).unwrap();
+    assert_eq!(state(&directory), json!({"updatePath":API,"skills":[]}));
+    let file = fs::read(directory.join("skill-hub.exe")).unwrap();
     assert!(file.len() > 100_000);
     assert!(file.starts_with(b"MZ"));
     no_staging(&directory);
@@ -408,7 +402,8 @@ fn live_github_update() {
 
 #[test]
 fn local_update_uses_digest_without_network_and_preserves_settings() {
-    let directory = directory();
+    let fixture = directory();
+    let directory = fixture.path().to_owned();
     let source = directory.join("local-build.exe");
     fs::write(&source, b"local-image").unwrap();
     let mut record = json!({"other":42});
@@ -419,13 +414,13 @@ fn local_update_uses_digest_without_network_and_preserves_settings() {
     })
     .unwrap();
     assert_eq!(
-        fs::read(directory.join("mcphub-launcher.exe")).unwrap(),
+        fs::read(directory.join("skill-hub.exe")).unwrap(),
         b"local-image"
     );
     assert_eq!(state(&directory)["updatePath"], record["updatePath"]);
     assert_eq!(state(&directory)["other"], 42);
     let before = directory
-        .join("mcphub-launcher.exe")
+        .join("skill-hub.exe")
         .metadata()
         .unwrap()
         .modified()
@@ -436,7 +431,7 @@ fn local_update_uses_digest_without_network_and_preserves_settings() {
     .unwrap();
     assert_eq!(
         directory
-            .join("mcphub-launcher.exe")
+            .join("skill-hub.exe")
             .metadata()
             .unwrap()
             .modified()
@@ -447,26 +442,24 @@ fn local_update_uses_digest_without_network_and_preserves_settings() {
         entry
             .file_name()
             .to_string_lossy()
-            .starts_with("mcphub-launcher.old-")
+            .starts_with("skill-hub.old-")
     }));
 }
 
 #[test]
-fn missing_local_uses_github_until_the_relative_build_returns() {
-    let dir = directory();
-    let record =
-        json!({"profileBackupDir":"","updatePath":"local.exe","httpPort":32111,"hubPort":32112});
+fn missing_local_never_switches_release_channel() {
+    let fixture = directory();
+    let dir = fixture.path().to_owned();
+    let record = json!({"updatePath":"local.exe","httpPort":32111,"skills":[]});
     save(&dir, &record).unwrap();
-    attempt(&dir, &Mutex::new(false), deadline(), |url, out, _, _| {
-        if url == API {
-            out.write_all(&serde_json::to_vec(&release("v1")).unwrap())
-        } else {
-            out.write_all(b"new-image")
-        }
-    })
-    .unwrap();
-    let installed = dir.join("mcphub-launcher.exe");
-    assert_eq!(fs::read(&installed).unwrap(), b"new-image");
+    assert!(
+        attempt(&dir, &Mutex::new(false), deadline(), |_, _, _, _| panic!(
+            "network"
+        ))
+        .is_err()
+    );
+    let installed = dir.join("skill-hub.exe");
+    assert_eq!(fs::read(&installed).unwrap(), b"old-image");
     fs::write(dir.join("local.exe"), b"local-image").unwrap();
     attempt(&dir, &Mutex::new(false), deadline(), |_, _, _, _| {
         panic!("network")
@@ -477,7 +470,8 @@ fn missing_local_uses_github_until_the_relative_build_returns() {
 }
 #[test]
 fn mismatched_asset_digest_preserves_installed_image() {
-    let directory = directory();
+    let fixture = directory();
+    let directory = fixture.path().to_owned();
     assert!(
         attempt(
             &directory,
@@ -494,14 +488,15 @@ fn mismatched_asset_digest_preserves_installed_image() {
         .is_err()
     );
     assert_eq!(
-        fs::read(directory.join("mcphub-launcher.exe")).unwrap(),
+        fs::read(directory.join("skill-hub.exe")).unwrap(),
         b"old-image"
     );
     no_staging(&directory);
 }
 #[test]
 fn cli_hub_requires_matching_digest_and_reuses_the_local_copy() {
-    let dir = directory();
+    let fixture = directory();
+    let dir = fixture.path().to_owned();
     let bin = dir.join("bin");
     for valid in [false, true] {
         let response = install_chub_with(&bin, |url, out, _, _| {

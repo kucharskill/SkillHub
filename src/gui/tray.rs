@@ -10,7 +10,7 @@ use winsafe::{self as w, co};
 pub const TRAY: u32 = WM_APP + 10;
 pub const SHOW: u32 = WM_APP + 11;
 pub fn class(pid: u32) -> String {
-    format!("MCPHubLauncher.{pid}")
+    format!("SkillHub.{pid}")
 }
 pub fn show_owner(pid: u32) {
     let name = w::WString::from_str(class(pid));
@@ -39,12 +39,13 @@ fn make_icon() -> HICON {
         if edge < 2 {
             continue;
         }
-        let bars = (3..=5).contains(&x) || (10..=12).contains(&x);
-        let cross = (5..=10).contains(&x) && (7..=8).contains(&y);
-        *pixel = if (bars && (3..=12).contains(&y)) || cross {
+        let stroke = (4..=11).contains(&x) && matches!(y, 3 | 4 | 7 | 8 | 11 | 12);
+        let sides = (x == 4 || x == 5) && (5..=6).contains(&y)
+            || (x == 10 || x == 11) && (9..=10).contains(&y);
+        *pixel = if stroke || sides {
             0xffffffff
         } else {
-            0xff1263aa
+            0xff087769
         };
     }
     unsafe {
@@ -93,7 +94,7 @@ pub fn action(hwnd: &w::HWND, msg: u32) -> u32 {
                 return 1;
             }
             AppendMenuW(menu, MF_STRING, 1, w!("Show"));
-            AppendMenuW(menu, MF_STRING, 2, w!("Restart launcher"));
+            AppendMenuW(menu, MF_STRING, 2, w!("Restart Skill Hub"));
             AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
             AppendMenuW(menu, MF_STRING, 3, w!("Exit"));
             let mut p = POINT::default();
