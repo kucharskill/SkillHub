@@ -386,7 +386,7 @@ fn sync_source<'a>(
     }
     fs::create_dir_all(dest.parent().unwrap())?;
     write_json(&stamp, &true)?;
-    let root = checkout::checkout(&dir, source)?;
+    let root = checkout::checkout(&dir, source, skills)?;
     publication::publish(&dest, &root, skills, dependencies()?)
 }
 impl Store {

@@ -54,6 +54,9 @@ pub struct Skill {
     /// Source-relative Markdown path. Defaults to SKILL.md.
     pub entry: Option<String>,
     pub fallback: Option<String>,
+    /// Additional Git directories relative to the repository. Entry directories are included automatically.
+    #[serde(default)]
+    pub sparse: Vec<String>,
     /// Assigning a new id creates a category. Reserved ids are catalog, category and read.
     #[schemars(regex(pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"))]
     pub category: String,
@@ -123,6 +126,16 @@ impl Registry {
         for s in &r.skills {
             if !valid_id(&s.id) || !ids.insert(&s.id) {
                 return Err(format!("Invalid or duplicate skill id: {}", s.id));
+            }
+            if !s.sparse.is_empty()
+                && (!s.source.starts_with("https://")
+                    || s.sparse.iter().any(|dir| {
+                        !valid_path(&format!("{dir}/SKILL.md"))
+                            || dir.split('/').any(|p| p.eq_ignore_ascii_case(".git"))
+                            || dir.contains(['\n', '\r', '*', '?', '[', ']'])
+                    }))
+            {
+                return Err(format!("Invalid sparse Git directory for {}", s.id));
             }
             if s.source.trim().is_empty()
                 || s.entry.iter().chain(&s.fallback).any(|p| !valid_path(p))
