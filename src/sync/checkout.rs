@@ -272,8 +272,8 @@ mod tests {
     #[test]
     fn combine_only_requested_git_directories() {
         let reg=crate::registry::Registry::parse(&json!({"skills":[
-            {"id":"a","source":"https://example.org/repo","entry":"skills/a/SKILL.md","category":"demo","sparse":["shared"]},
-            {"id":"b","source":"https://example.org/repo","entry":"skills/b/main.md","fallback":"old/b.md","category":"demo","hidden":true}
+            {"id":"a","source":"https://example.org/repo","entry":"skills/a/SKILL.md","sparse":["shared"]},
+            {"id":"b","source":"https://example.org/repo","entry":"skills/b/main.md","fallback":"old/b.md"}
         ]})).unwrap();
         assert_eq!(
             patterns(&reg.skills.iter().collect::<Vec<_>>()).unwrap(),
@@ -287,13 +287,11 @@ mod tests {
                 "/skills/b/"
             ]
         );
-        let root = serde_json::from_value(
-            json!({"id":"root","category":"demo","source":"https://example.org/repo"}),
-        )
-        .unwrap();
+        let root = serde_json::from_value(json!({"id":"root","source":"https://example.org/repo"}))
+            .unwrap();
         assert!(patterns(&[&root]).unwrap().is_empty());
         for path in ["../other", "/", "*", "a/.git", "a\\b", "a\n/*"] {
-            assert!(crate::registry::Registry::parse(&json!({"skills":[{"id":"a","category":"demo","source":"https://example.org/repo","sparse":[path]}]})).is_err());
+            assert!(crate::registry::Registry::parse(&json!({"skills":[{"id":"a","source":"https://example.org/repo","sparse":[path]}]})).is_err());
         }
     }
 }

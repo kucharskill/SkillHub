@@ -49,12 +49,26 @@ fn first_sentence(text: &str, limit: usize) -> String {
 }
 
 fn describe(text: &str, reg: &Registry, skill: &Skill) -> String {
-    let names = reg.hidden_children(skill);
+    let names = reg.child_names(skill);
     let suffix = if names.is_empty() {
         String::new()
     } else {
         format!(" Also includes: {names}.")
     };
+    if suffix.chars().count() + 32 > DESCRIPTION {
+        return first_sentence(
+            &format!(
+                "{} {}",
+                if text.trim().is_empty() {
+                    &skill.id
+                } else {
+                    text
+                },
+                names
+            ),
+            DESCRIPTION,
+        );
+    }
     let mut text = first_sentence(text, DESCRIPTION.saturating_sub(suffix.chars().count() + 1));
     if text.is_empty() {
         text = format!("Skill Hub guide: {}", skill.id);
@@ -68,8 +82,7 @@ fn describe(text: &str, reg: &Registry, skill: &Skill) -> String {
 // None means that the skill is not available yet. Keep any previous copy.
 fn copy(store: &Store, reg: &Registry, skill: &Skill) -> Option<String> {
     let body = crate::sync::copy_document(store, reg, skill)?;
-    let item = skill.listing(store);
-    let description = describe(item["description"].as_str().unwrap_or_default(), reg, skill);
+    let description = describe(&skill.description(store).unwrap_or_default(), reg, skill);
     let mut fields = serde_yaml_ng::Mapping::new();
     fields.insert("name".into(), skill.id.as_str().into());
     fields.insert("description".into(), description.into());
@@ -129,13 +142,17 @@ pub struct Copies {
 
 impl Copies {
     pub fn new(store: &Store, reg: &Registry) -> Self {
-        let skills = || reg.skills.iter().filter(|s| !s.hidden);
-        Self {
-            visible: skills().map(|s| s.id.clone()).collect(),
-            ready: skills()
-                .filter_map(|s| Some((s.id.clone(), copy(store, reg, s)?)))
-                .collect(),
+        let mut copies = Self {
+            visible: BTreeSet::new(),
+            ready: Vec::new(),
+        };
+        for s in reg.published() {
+            copies.visible.insert(s.id.clone());
+            if let Some(md) = copy(store, reg, s) {
+                copies.ready.push((s.id.clone(), md));
+            }
         }
+        copies
     }
 
     // A problem with one skill must not stop the others.
@@ -201,29 +218,29 @@ mod tests {
     }
 
     #[test]
-    fn descriptions_name_only_direct_hidden_children() {
+    fn descriptions_name_all_direct_children() {
         let reg = Registry::parse(&json!({"skills":[
-            {"id":"parent","source":"./skills/a","category":"x","children":["low","shown","high"]},
-            {"id":"low","source":"./skills/a","category":"x","hidden":true,"children":["nested"]},
-            {"id":"shown","source":"./skills/a","category":"x"},
-            {"id":"high","source":"./skills/a","category":"x","hidden":true,"priority":"high"},
-            {"id":"nested","source":"./skills/a","category":"x","hidden":true}
+            {"id":"parent","source":"./skills/a","children":["low","shown","high"]},
+            {"id":"low","source":"./skills/a","children":["nested"]},
+            {"id":"shown","source":"./skills/a"},
+            {"id":"high","source":"./skills/a","priority":"high"},
+            {"id":"nested","source":"./skills/a"}
         ]}))
         .unwrap();
         let parent = &reg.skills[0];
         assert_eq!(
             describe("Build things. More.", &reg, parent),
-            "Build things. Also includes: high, low."
+            "Build things. Also includes: high, low, shown."
         );
         assert_eq!(
             describe("", &reg, parent),
-            "Skill Hub guide: parent. Also includes: high, low."
+            "Skill Hub guide: parent. Also includes: high, low, shown."
         );
         assert_eq!(describe("Plain", &reg, &reg.skills[2]), "Plain");
         let long = describe(&"word ".repeat(400), &reg, parent);
         assert!(long.chars().count() <= DESCRIPTION);
         assert!(
-            long.ends_with("word... Also includes: high, low."),
+            long.ends_with("word... Also includes: high, low, shown."),
             "{long}"
         );
     }

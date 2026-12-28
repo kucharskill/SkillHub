@@ -206,7 +206,11 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
         let (Mode::Client(reg) | Mode::Copy(reg)) = mode else {
             return Some(rendered);
         };
-        let uri = format!("skill://skillhub/{}/{request}", s.id);
+        let uri = if raw == "SKILL.md" {
+            s.uri()
+        } else {
+            format!("skill://skillhub/{}/{request}", s.id)
+        };
         let rendered = sections::link_descendants(rendered, &reg.descendants(s));
         let mut rendered = sections::suggest(store, reg, &rendered);
         let entry = raw == "SKILL.md";
@@ -232,12 +236,23 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
             mandatory.then_some(s.id.as_str()),
             &related,
         )?;
-        if matches!(mode, Mode::Copy(_)) {
+        if matches!(mode, Mode::Copy(_)) || (s.is_category() && fragment.is_empty()) {
             return Some(format!("{location}{body}"));
         }
         let header = sections::metadata(md, &s.id, raw, fragment, &uri)?;
         Some(format!("{location}{header}\n\n---\n\n{body}"))
     };
+    if s.source.is_empty() {
+        if raw != "SKILL.md" {
+            return None;
+        }
+        let mut md = format!("# {}\n\n{}", s.title(), s.summary());
+        if let Some(guide) = s.markdown.as_deref().filter(|s| !s.trim().is_empty()) {
+            md.push_str("\n\n");
+            md.push_str(guide)
+        }
+        return present(&md, md.clone(), String::new());
+    }
     let dest = published(store, &s.source);
     let snap = if !s.source.starts_with("./") && dest.try_exists().ok()? {
         Some(read_json::<Snapshot>(&dest).ok()?)
@@ -329,17 +344,23 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
 
 fn local_dependencies(store: &Store, skills: &[Skill]) -> io::Result<Vec<String>> {
     let mut required = BTreeSet::new();
+    let mut collect = |md: &str| {
+        for reference in markdown::references(md) {
+            if reference.link.starts_with("skill://skillhub/") {
+                required.insert(reference.link);
+            }
+        }
+    };
+    for md in skills.iter().filter_map(|s| s.markdown.as_deref()) {
+        collect(md);
+    }
     for skill in skills.iter().filter(|s| s.source.starts_with("./")) {
         let (root, _) = skill
             .root(store)
             .ok_or_else(|| io::Error::other(format!("Missing local source: {}", skill.id)))?;
         let local = snapshot(&root, &[skill], &[])?;
         for md in local.files.values() {
-            for reference in markdown::references(md) {
-                if reference.link.starts_with("skill://skillhub/") {
-                    required.insert(reference.link);
-                }
-            }
+            collect(md);
         }
     }
     Ok(required.into_iter().collect())
@@ -393,27 +414,18 @@ impl Store {
         }
         if let Some((field, val)) = fields.iter().next() {
             let id = val.as_str().ok_or("Expected an id")?;
-            match field.as_str() {
-                "skill" => {
-                    sources.insert(
-                        &reg.skills
-                            .iter()
-                            .find(|s| s.id == id)
-                            .ok_or("Unknown skill")?
-                            .source,
-                    );
-                }
-                "category" if reg.views().contains_key(id) => sources.extend(
-                    reg.skills
-                        .iter()
-                        .filter(|s| s.category == id)
-                        .map(|s| &s.source),
-                ),
-                _ => return Err("Unknown selector or category".into()),
+            let root = match field.as_str() {
+                "skill" => reg.skills.iter().find(|s| s.id == id),
+                "category" => reg.skills.iter().find(|s| s.is_category() && s.key() == id),
+                _ => None,
             }
+            .ok_or("Unknown skill or category")?;
+            sources.insert(&root.source);
+            sources.extend(reg.descendants(root).into_values().map(|s| &s.source));
         } else {
             sources.extend(reg.skills.iter().map(|s| &s.source))
         }
+        sources.retain(|s| !s.is_empty());
         let mut results = vec![];
         let mut ok = true;
         let local = std::cell::OnceCell::new();
@@ -474,7 +486,7 @@ mod tests {
             data: temp.path().join("data"),
         };
         let skill: Skill = serde_json::from_value(
-            json!({"source":"npm:fixture","id":"forms","entry":"forms/SKILL.md","category":"demo"}),
+            json!({"source":"npm:fixture","id":"forms","entry":"forms/SKILL.md"}),
         )
         .unwrap();
         let incoming = tempfile::tempdir_in(temp.path()).unwrap();
@@ -554,7 +566,7 @@ mod tests {
             data: temp.path().join("data"),
         };
         let skill: Skill = serde_json::from_value(
-            json!({"source":"npm:fixture","id":"demo","entry":"sub/main.md","category":"demo"}),
+            json!({"source":"npm:fixture","id":"demo","entry":"sub/main.md"}),
         )
         .unwrap();
         let dest = published(&store, &skill.source);
@@ -580,10 +592,8 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("SKILL.md"), "[More](more.md)").unwrap();
         fs::write(dir.join("more.md"), "[Demo](skill://skillhub/demo/guide.md#topic)\n\n```\n[Sample](skill://skillhub/demo/missing.md)\n```").unwrap();
-        let local: Skill = serde_json::from_value(
-            json!({"source":"./skills/local","id":"local","category":"demo"}),
-        )
-        .unwrap();
+        let local: Skill =
+            serde_json::from_value(json!({"source":"./skills/local","id":"local"})).unwrap();
         let required = local_dependencies(&store, &[local]).unwrap();
         assert_eq!(required, ["skill://skillhub/demo/guide.md#topic"]);
         let guarded = || publication::publish(&dest, &root, &[&skill], &required);
@@ -610,7 +620,7 @@ mod tests {
             base: root.into(),
             data: root.join("data"),
         };
-        let skill:Skill=serde_json::from_value(json!({"source":"npm:fixture","id":"demo","entry":"absent.md","fallback":"sub/main.md","category":"demo"})).unwrap();
+        let skill:Skill=serde_json::from_value(json!({"source":"npm:fixture","id":"demo","entry":"absent.md","fallback":"sub/main.md"})).unwrap();
         fs::create_dir(root.join("sub")).unwrap();
         fs::write(root.join("sub/main.md"), "[Guide](../guide.md)\n\n@next.md").unwrap();
         fs::write(root.join("guide.md"), "Original").unwrap();

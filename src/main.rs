@@ -8,6 +8,7 @@ mod http;
 mod hub;
 #[cfg(windows)]
 mod install_cleanup;
+mod migration;
 mod profile;
 mod registry;
 mod reply;

@@ -73,18 +73,20 @@ impl Store {
             fields.insert("updatePath".into(), json!(API));
         }
         let changed = reset || fields.len() != before;
+        let migrated = crate::migration::normalize(&mut raw).map_err(std::io::Error::other)?;
         Registry::parse(&raw).map_err(std::io::Error::other)?;
-        if !exists || changed {
+        if !exists || changed || migrated {
             save(&self.path(), &serde_json::to_vec_pretty(&raw)?, !exists)?;
         }
         Ok(())
     }
     pub fn load(&self) -> Result<(Value, Registry), String> {
-        let raw: Value = crate::profile::read_json(&self.path()).map_err(|e| e.to_string())?;
+        let mut raw: Value = crate::profile::read_json(&self.path()).map_err(|e| e.to_string())?;
+        crate::migration::normalize(&mut raw)?;
         let cfg = Registry::parse(&raw)?;
         Ok((raw, cfg))
     }
-    pub fn change(&self, op: &str, mut args: Value) -> Result<(), String> {
+    pub fn change(&self, op: &str, mut args: Value) -> Result<String, String> {
         let lock = fs::OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -95,53 +97,52 @@ impl Store {
             .map_err(|_| "Another configuration change is in progress")?;
         let (mut raw, cfg) = self.load()?;
         let id = args["id"].as_str().ok_or("Missing id")?.to_owned();
-        if op.ends_with("_category") {
-            let exists = cfg.views().contains_key(id.as_str());
-            args.as_object_mut().unwrap().remove("id");
-            match op {
-                "add_category" if exists => {
-                    return Err("Category already exists. Use edit_category.".into());
-                }
-                "delete_category" => {
-                    if raw["categories"]
-                        .as_object_mut()
-                        .and_then(|m| m.remove(&id))
-                        .is_none()
-                    {
-                        return Err("No category overrides to delete".into());
-                    }
-                }
-                "add_category" | "edit_category" => {
-                    if op == "edit_category" && !exists {
-                        return Err("Unknown category".into());
-                    }
-                    let meta = &mut raw["categories"][&id];
-                    if meta.is_null() {
-                        *meta = json!({})
-                    }
-                    patch(meta, args);
-                }
-                _ => return Err("Unknown operation".into()),
-            }
-        } else {
-            let items = raw["skills"]
-                .as_array_mut()
-                .ok_or("Expected a skills list")?;
-            let index = items.iter().position(|s| s["id"] == id);
-            match (op, index) {
-                ("add_skill", None) => items.push(args),
-                ("add_skill", Some(_)) => return Err("Duplicate skill id".into()),
-                ("edit_skill", Some(i)) => patch(&mut items[i], args),
-                ("delete_skill", Some(i)) => {
-                    items.remove(i);
-                }
-                _ => return Err("Unknown skill".into()),
+        let (action, kind) = op.split_once('_').ok_or("Unknown operation")?;
+        let items = raw["skills"]
+            .as_array_mut()
+            .ok_or("Expected a skills list")?;
+        if kind == "category" {
+            args["type"] = json!("category");
+            if let Some(view) = cfg.views().get(id.as_str()) {
+                args["id"] = json!(view.node.id);
+            } else if action != "add" {
+                return Err("Unknown category".into());
             }
         }
-        Registry::parse(&raw)?;
+        let node_id = args["id"].as_str().ok_or("Missing skill id")?.to_owned();
+        let index = items.iter().position(|s| s["id"] == args["id"]);
+        match (action, index) {
+            ("add", None) => items.push(args),
+            ("add", Some(_)) => return Err("Duplicate skill id".into()),
+            ("edit", Some(i)) => {
+                if args.get("hidden").is_some() || args.get("category").is_some() {
+                    return Err("Edit category children to change visibility".into());
+                }
+                patch(&mut items[i], args)
+            }
+            ("delete", Some(i)) => {
+                items.remove(i);
+                for parent in items.iter_mut().filter(|s| s["type"] == "category") {
+                    if let Some(children) = parent.get_mut("children").and_then(Value::as_array_mut)
+                    {
+                        children.retain(|v| v != &args["id"]);
+                    }
+                }
+            }
+            _ => return Err("Unknown skill or action".into()),
+        }
+        crate::migration::normalize(&mut raw)?;
+        let next = Registry::parse(&raw)?;
+        let result = if action == "delete" { &cfg } else { &next };
+        let uri = result
+            .skills
+            .iter()
+            .find(|s| s.id == node_id)
+            .ok_or("Unknown skill")?
+            .uri();
         let encoded = serde_json::to_vec_pretty(&raw).map_err(|e| e.to_string())?;
         save(&self.path(), &encoded, false).map_err(|e| e.to_string())?;
-        Ok(())
+        Ok(uri)
     }
 }
 
@@ -189,12 +190,14 @@ mod tests {
         assert_eq!(views["documents"].description, "Skills for documents");
         assert!(
             views["documents"]
+                .node
                 .markdown
+                .as_deref()
                 .unwrap()
                 .contains("skill://skillhub/pdfcraft/")
         );
         assert_eq!(fs::read_to_string(local).unwrap(), "custom");
-        assert_eq!(reg.skills.len(), 9);
+        assert_eq!(reg.skills.len(), 12);
     }
 
     #[test]

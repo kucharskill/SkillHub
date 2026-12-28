@@ -164,7 +164,7 @@ test('standalone defaults, summary, full category and local URI',async t=>{
   assert.equal(defaults.updatePath,'https://api.github.com/repos/kucharskill/SkillHub/releases/latest');
   assert.equal(defaults.httpPort,31323);
   assert.equal(defaults.profileBackupDir,'');
-  assert.equal(defaults.skills.length,9);
+  assert.equal(defaults.skills.length,12);
   const summary=await call('skills_catalog');
   assert.equal(summary.match(/categories\//g).length,3);
   assert.match(summary,/High: wordcraft\.md, pdfcraft\.md\. Low: artcraft\.md\./);
@@ -184,16 +184,16 @@ test('standalone defaults, summary, full category and local URI',async t=>{
   const md=await call('skills_catalog',{skill:'tailwindcss'});
   assert.match(md,/tailwindcss-3/);
   assert.equal(md,await call('skills_read',{uri:'skill://skillhub/tailwindcss/SKILL.md'}));
-  assert.equal(JSON.parse(await call('get_skill',{id:'tailwindcss-4'})).hidden,true);
+  assert.equal(JSON.parse(await call('get_skill',{id:'tailwindcss-4'})).hidden,undefined);
   const modernSkill=await rpc('tools/call',{name:'get_skill',arguments:{id:'tailwindcss-4'}},modern);
-  assert.equal(modernSkill.structuredContent.hidden,true);
+  assert.equal(modernSkill.structuredContent.hidden,undefined);
   assert.equal(modernSkill.content[0].text,'tailwindcss-4: read response.structuredContent for the settings.');
   for(const args of [{skill:'demo',category:'documents'},{category:'invalid'},{id:'documents'},{skill:null}])await call('skills_catalog',args,true);
   await call('skills_category',{id:'documents'},true);
   await call('skills_read',{uri:'skill://skillhub/categories/documents'},true);
 });
 
-test('inferred category survives override removal and supports hidden aliases',async t=>{
+test('category edits and removal preserve addressable skills',async t=>{
   const settings={skills:[]};
   const {call,tools,config,dir}=await server(t,settings);
   assert.equal(JSON.parse(await readFile(config,'utf8')).updatePath,binary);
@@ -213,7 +213,7 @@ test('inferred category survives override removal and supports hidden aliases',a
   assert.match(view,/Prefer demo\./);
   assert.match(view,/Skills for office tools/);
   assert.equal(await call('skills_read',{uri}),view);
-  assert.match(await call('delete_category',category),/Category still in use/);
+  await call('edit_category',{...category,markdown:null,tool:null});
   assert.equal(await call('skills_for_office-tools'),defaults);
   const before=await readFile(config,'utf8');
   await call('add_skill',skill,true);
@@ -222,13 +222,14 @@ test('inferred category survives override removal and supports hidden aliases',a
   assert.equal(await readFile(config,'utf8'),before);
   await call('edit_skill',{id:'demo',description:'Override',category_description:'In category'});
   assert.match(await call('skills_for_office-tools'),/In category/);
-  await call('edit_skill',{id:'demo',hidden:true});
+  await call('edit_category',{...category,children:[]});
   assert.doesNotMatch(await call('skills_for_office-tools'),/demo/);
   const hidden=await call('skills_read',{uri:'skill://skillhub/demo/SKILL.md'});
   assert.match(hidden,/Hello/);
   assert.equal(await call('skills_catalog',{skill:'demo'}),hidden);
   await call('skills_read',{uri:'skill://skillhub/demo/../escape.md'},true);
   assert.equal(await call('delete_skill',{id:'demo'}),'Removed skill://skillhub/demo/SKILL.md');
+  await call('delete_category',category);
   assert.equal(await call('skills_catalog'),'No categories.');
   assert.equal(await call('add_category',{id:'documents'}),'Added skill://skillhub/categories/documents.md');
   assert.match(await call('skills_for_documents'),/Skills for documents/);
@@ -342,7 +343,7 @@ test('agent files preserve user text and resume updates at the registered path',
   assert.match(data,/Omit secrets.*self-messages.*without waiting for a reply/);
   assert.deepEqual(JSON.parse(await readFile(s.config)).agentFiles,[path]);
   const manual=JSON.parse(await readFile(s.config));
-  manual.categories.writing.description='New guidance';
+  manual.skills.find(s=>s.id==='writing').description='New guidance';
   await writeFile(s.config,JSON.stringify(manual));
   await eventually(async()=>assert.match(await read(),/New guidance/));
   const updated=await read();
@@ -402,7 +403,7 @@ test('skill folders receive full copies and drop removed skills',async t=>{
   assert.match(copy,/## Related skills[\s\S]*skill:\/\/skillhub\/helper\/SKILL\.md/);
   assert.doesNotMatch(copy,/#toc|Document size/);
   assert.equal(await read('taken'),own);
-  assert.deepEqual((await readdir(root)).sort(),['demo','nested','old-with-files','taken']);
+  assert.deepEqual((await readdir(root)).sort(),['demo','nested','old-with-files','taken','writing']);
   assert.deepEqual(await readdir(at('nested')),[]);
   assert.deepEqual(await readdir(at('old-with-files')),['notes.md']);
   assert.deepEqual((await config()).agentSkillFolders,[root]);
@@ -417,9 +418,9 @@ test('skill folders receive full copies and drop removed skills',async t=>{
   await rm(guide);
   await s.call('update',{},true);
   assert.match(await read('demo'),/# New guide/);
-  await s.call('edit_skill',{id:'helper',hidden:false});
+  await s.call('edit_category',{id:'writing',children:['demo','helper','taken','later']});
   await eventually(async()=>assert.match(await read('helper'),/Helper/));
-  await s.call('edit_skill',{id:'demo',hidden:true});
+  await s.call('edit_category',{id:'writing',children:['helper','taken','later']});
   await eventually(async()=>assert.rejects(stat(at('demo')),{code:'ENOENT'}));
   await rm(root,{recursive:true});
   assert.equal(await s.call('update',{skill:'helper'}),'Up to date.');
@@ -505,7 +506,7 @@ test('mandatory parents expose scope, contents and related skills without inheri
   const installed=async ()=>(await readFile(agent,'utf8')).replaceAll('\r\n','\n');
   assert.ok((await installed()).includes(summary));
   assert.equal((await installed()).split('### Available categories').length,2);
-  assert.match(summary,/MUST read and follow[\s\S]*Mandatory: editor\.md#toc\. High: helper\.md/);
+  assert.match(summary,/MUST read and follow[\s\S]*Mandatory: editor\.md#toc \(helper\)\. High: helper\.md/);
   assert.ok(!(await read('helper.md')).includes('MANDATORY'));
   const toc=await read('editor.md#toc');
   assert.ok(toc.includes('priority: mandatory')&&toc.includes('Edit prose except prompts.'));
@@ -525,9 +526,9 @@ test('mandatory parents expose scope, contents and related skills without inheri
   assert.match(required,/- helper\.md  \n  Specific scope\n/);
   assert.match(required,/- editor\.md#toc  \n  Edit prose except prompts\./);
   assert.doesNotMatch(both,/Default/);
-  await s.call('edit_skill',{id:'editor',hidden:true});
+  await s.call('edit_category',{id:'demo',children:['helper']});
   assert.doesNotMatch(await s.call('skills_catalog'),/editor\.md|Edit prose/);
-  await s.call('edit_skill',{id:'helper',hidden:true});
+  await s.call('edit_category',{id:'demo',children:[]});
   assert.doesNotMatch(await s.call('skills_catalog'),/Mandatory|MUST|Specific scope/);
   await eventually(async()=>assert.doesNotMatch(await installed(),/Mandatory|MUST|Specific scope|editor\.md|Edit prose/));
   assert.match(await installed(),/### Available categories/);
@@ -598,7 +599,7 @@ test('watch config replacements, debounce writes and retain the valid catalog on
   assert.match(initial,/Initial description/);
   const config=JSON.parse(await readFile(s.config,'utf8'));
   const save=async description=>{
-    config.categories.demo.description=description;
+    config.skills.find(s=>s.id==='demo').description=description;
     await writeFile(s.config+'.new',JSON.stringify(config));
     await rename(s.config+'.new',s.config);
   };
@@ -638,4 +639,54 @@ test('external category edits notify a subscribed MCP session',async t=>{
   }
   assert.ok(data.includes('notifications/tools/list_changed'));
   assert.ok((await s.tools()).some(tool=>tool.name==='skills_for_demo'));
+});
+
+test('one graph drives shared, virtual and nested entries across all readers',async t=>{
+  const s=await server(t,{skills:[
+    {id:'leaf',markdown:'## Setup\nUse this guide.',description:'Leaf guide.',priority:'mandatory'},
+    {id:'group',children:['leaf'],description:'Group guide.'},
+    {id:'first',type:'category',children:['group','leaf'],markdown:'## Notes\nRead this.'},
+    {id:'second',type:'category',children:['first','leaf'],tool:false},
+    {id:'orphan',markdown:'Private guide'}
+  ]});
+  const read=skill=>s.call('skills_catalog',{skill});
+  const summary=await s.call('skills_catalog');
+  assert.match(summary,/group\.md \(leaf\)/);
+  assert.equal(summary.split('Leaf guide.').length,2);
+  assert.doesNotMatch(summary,/orphan/);
+  assert.match(await read('orphan.md'),/Private guide/);
+  const first=await read('first.md');
+  assert.equal(first,await s.call('skills_for_first'));
+  assert.equal(first,await s.call('skills_read',{uri:'skill://skillhub/categories/first.md'}));
+  assert.match(await read('second.md'),/categories\/first\.md/);
+  await s.call('skills_for_second',{},true);
+  assert.match(await read('group.md'),/Related skills[\s\S]*leaf\/SKILL.md/);
+  assert.match(await s.call('skills_read',{uri:'skill://skillhub/categories/first.md#notes'}),/Read this/);
+  assert.match(await read('leaf.md#setup'),/Use this guide/);
+  await s.call('edit_skill',{id:'group',children:['second']},true);
+  await s.call('edit_category',{id:'first',children:['first']},true);
+  assert.equal(await s.call('update',{category:'second'}),'Up to date.');
+  const folder=join(s.dir,'native');
+  await mkdir(folder);
+  await s.call('agent_skills_install',{path:folder});
+  assert.deepEqual((await readdir(folder)).sort(),['first','group','leaf','second']);
+  assert.ok((await readFile(join(folder,'first','SKILL.md'),'utf8')).endsWith(first));
+  assert.equal(await s.call('add_skill',{type:'category',id:'third',children:['leaf']}),'Added skill://skillhub/categories/third.md');
+  assert.match(await s.call('skills_for_third'),/Leaf guide/);
+  await s.call('delete_category',{id:'third'});
+  assert.equal(await read('first.md'),first);
+});
+
+test('legacy aliases keep their URI when a category has the same name',async t=>{
+  const s=await server(t,{categories:{demo:{description:'Collection'}},skills:[
+    {id:'demo',source:'./skills/demo',category:'demo'},
+    {id:'other',source:'./skills/demo',category:'demo',hidden:true}
+  ]});
+  const raw=JSON.parse(await readFile(s.config,'utf8'));
+  assert.equal(raw.categories,undefined);
+  assert.ok(raw.skills.every(s=>!('category' in s)&&!('hidden' in s)));
+  assert.deepEqual(raw.skills.find(s=>s.type==='category').children,['demo']);
+  assert.match(await s.call('skills_for_demo'),/Collection[\s\S]*demo\/SKILL.md/);
+  assert.equal(await s.call('edit_category',{id:'demo',description:'Revised'}),'Updated skill://skillhub/categories/demo.md');
+  assert.match(await s.call('skills_catalog',{skill:'category-demo.md'}),/Revised/);
 });

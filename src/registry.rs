@@ -1,7 +1,7 @@
 use crate::store::Store;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Deserialize, JsonSchema)]
@@ -18,21 +18,15 @@ pub struct Registry {
     pub backup_dir: Option<String>,
     #[serde(rename = "updatePath")]
     _update_path: Option<String>,
-    #[serde(default)]
-    pub categories: BTreeMap<String, Option<Category>>,
     pub skills: Vec<Skill>,
 }
 
-#[derive(Default, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct Category {
-    name: Option<String>,
-    /// Short discovery text. Defaults to "Skills for <category>".
-    description: Option<String>,
-    /// Inline Markdown returned only when the category is opened.
-    markdown: Option<String>,
-    /// Defaults to true.
-    tool: Option<bool>,
+#[derive(Default, Deserialize, JsonSchema, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    #[default]
+    Skill,
+    Category,
 }
 
 #[derive(
@@ -53,7 +47,15 @@ pub struct Skill {
     /// Unique alias in skill://skillhub/<id>/SKILL.md.
     #[schemars(regex(pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"))]
     pub id: String,
+    #[serde(default, rename = "type")]
+    pub kind: Kind,
+    pub name: Option<String>,
+    /// Stable category route when the original id conflicts with a skill.
+    pub route: Option<String>,
+    pub tool: Option<bool>,
+    pub markdown: Option<String>,
     /// Git URL, npm:package, composer:vendor/package or local ./skills/<directory>.
+    #[serde(default)]
     pub source: String,
     /// Source-relative Markdown path. Defaults to SKILL.md.
     pub entry: Option<String>,
@@ -61,16 +63,12 @@ pub struct Skill {
     /// Additional Git directories relative to the repository. Entry directories are included automatically.
     #[serde(default)]
     pub sparse: Vec<String>,
-    /// Related skill IDs. Hidden skills remain readable. Use [] to remove all links.
+    /// Direct child IDs. Categories publish their direct children. Use [] to remove all links.
     #[serde(default)]
     pub children: Vec<String>,
-    /// Assigning a new id creates a category. Reserved ids are catalog, category and read.
-    #[schemars(regex(pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"))]
-    pub category: String,
     description: Option<String>,
     category_description: Option<String>,
-    #[serde(default)]
-    pub hidden: bool,
+
     #[serde(default)]
     pub priority: Priority,
 }
@@ -108,7 +106,7 @@ pub fn valid_path(path: &str) -> bool {
 pub struct View<'a> {
     pub name: String,
     pub description: String,
-    pub markdown: Option<&'a str>,
+    pub node: &'a Skill,
     pub tool: bool,
     pub skills: Vec<&'a Skill>,
 }
@@ -122,16 +120,15 @@ impl Registry {
         }
         let r: Self = serde_json::from_value(raw.clone()).map_err(|e| e.to_string())?;
         let mut ids = BTreeSet::new();
-        for id in r
-            .categories
-            .keys()
-            .chain(r.skills.iter().map(|s| &s.category))
-        {
-            if !valid_category(id) {
-                return Err(format!("Invalid or reserved category id: {id}"));
-            }
-        }
+        let mut routes = BTreeSet::new();
         for s in &r.skills {
+            if s.is_category() {
+                if !valid_category(s.key()) || !routes.insert(s.key()) {
+                    return Err(format!("Invalid or duplicate category route: {}", s.key()));
+                }
+            } else if s.route.is_some() || s.tool.is_some() {
+                return Err("Only categories support route and tool".into());
+            }
             if !valid_id(&s.id) || !ids.insert(&s.id) {
                 return Err(format!("Invalid or duplicate skill id: {}", s.id));
             }
@@ -145,7 +142,11 @@ impl Registry {
             {
                 return Err(format!("Invalid sparse Git directory for {}", s.id));
             }
-            if s.source.trim().is_empty()
+            if (s.source.is_empty()
+                && (s.entry.is_some()
+                    || s.fallback.is_some()
+                    || (!s.is_category() && s.children.is_empty() && text(&s.markdown).is_none())))
+                || (!s.source.is_empty() && (s.source.trim().is_empty() || s.markdown.is_some()))
                 || s.entry.iter().chain(&s.fallback).any(|p| !valid_path(p))
             {
                 return Err(format!("Invalid source or Markdown path for {}", s.id));
@@ -188,92 +189,80 @@ impl Registry {
     }
 
     // Resolve mentions through the whole graph, but list only direct children in related().
-    pub fn descendants<'a>(&'a self, parent: &'a Skill) -> BTreeSet<&'a str> {
-        let mut seen = BTreeSet::new();
+    pub fn descendants<'a>(&'a self, parent: &'a Skill) -> BTreeMap<&'a str, &'a Skill> {
+        let mut seen = BTreeMap::new();
         if parent.children.is_empty() {
             return seen;
         }
         let index: BTreeMap<_, _> = self.skills.iter().map(|s| (s.id.as_str(), s)).collect();
         let mut pending: Vec<_> = parent.children.iter().collect();
         while let Some(id) = pending.pop() {
-            if seen.insert(id.as_str()) {
-                pending.extend(&index[id.as_str()].children);
+            let child = index[id.as_str()];
+            if seen.insert(id.as_str(), child).is_none() {
+                pending.extend(&child.children);
             }
         }
         seen
     }
 
-    // Listings omit hidden skills, so the parent's entry names its direct hidden children.
-    pub fn hidden_children(&self, parent: &Skill) -> String {
-        let mut hidden: Vec<_> = parent
+    pub fn children<'a>(&'a self, parent: &Skill) -> Vec<&'a Skill> {
+        let mut children: Vec<_> = parent
             .children
             .iter()
-            .filter_map(|id| self.skills.iter().find(|s| &s.id == id && s.hidden))
+            .filter_map(|id| self.skills.iter().find(|s| &s.id == id))
             .collect();
-        hidden.sort_by_key(|s| s.priority);
-        hidden
-            .iter()
+        children.sort_by_key(|s| s.priority);
+        children
+    }
+    pub fn child_names(&self, parent: &Skill) -> String {
+        self.children(parent)
+            .into_iter()
             .map(|s| s.id.as_str())
             .collect::<Vec<_>>()
             .join(", ")
     }
-
+    // Each native folder and the mandatory list get one entry per published id.
+    pub fn published(&self) -> impl Iterator<Item = &Skill> {
+        let mut seen = BTreeSet::new();
+        self.views()
+            .into_values()
+            .flat_map(|v| std::iter::once(v.node).chain(v.skills))
+            .filter(move |s| seen.insert(&s.id))
+    }
+    pub fn parent_category(&self, s: &Skill) -> Option<&Skill> {
+        self.skills
+            .iter()
+            .find(|p| p.is_category() && p.children.contains(&s.id))
+    }
     pub fn related(&self, store: &Store, parent: &Skill) -> String {
         if parent.children.is_empty() {
             return String::new();
         }
-        let mut children = parent
-            .children
-            .iter()
-            .filter_map(|id| self.skills.iter().find(|s| &s.id == id))
-            .collect::<Vec<_>>();
-        children.sort_by_key(|s| s.priority);
-        let mut md = String::from(
-            "\n\n## Related skills available through Skill Hub\n\nEach related skill has its own priority. Read relevant skills with `skills_read` using the linked URI.\n",
-        );
-        for child in children {
+        let mut md = if parent.is_category() {
+            String::from("\n\n## Skills\n")
+        } else {
+            String::from(
+                "\n\n## Related skills available through Skill Hub\n\nEach related skill has its own priority. Read relevant skills with `skills_read` using the linked URI.\n",
+            )
+        };
+        for child in self.children(parent) {
             child.append_listing(store, &mut md);
         }
         md
     }
     pub fn views(&self) -> BTreeMap<&str, View<'_>> {
-        let mut groups: BTreeMap<&str, Vec<&Skill>> = self
-            .categories
-            .keys()
-            .map(|k| (k.as_str(), vec![]))
-            .collect();
-        for s in &self.skills {
-            let group = groups.entry(&s.category).or_default();
-            if !s.hidden {
-                group.push(s)
-            }
-        }
-        groups
-            .into_iter()
-            .map(|(id, mut skills)| {
-                skills.sort_by_key(|s| s.priority);
-                let meta = self.categories.get(id).and_then(Option::as_ref);
-                let name = meta
-                    .and_then(|m| text(&m.name))
-                    .map(String::from)
-                    .unwrap_or_else(|| {
-                        id.split('-')
-                            .map(|s| format!("{}{}", s[..1].to_uppercase(), &s[1..]))
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    });
-                let description = meta
-                    .and_then(|m| text(&m.description))
-                    .map(String::from)
-                    .unwrap_or_else(|| format!("Skills for {}", id.replace('-', " ")));
+        self.skills
+            .iter()
+            .filter(|s| s.is_category())
+            .map(|s| {
                 (
-                    id,
+                    s.key(),
                     View {
-                        name,
-                        description,
-                        skills,
-                        markdown: meta.and_then(|m| text(&m.markdown)),
-                        tool: meta.and_then(|m| m.tool).unwrap_or(true),
+                        name: s.title(),
+                        description: s.summary(),
+                        node: s,
+                        tool: s.tool.unwrap_or(true),
+                        skills: self.children(s),
                     },
                 )
             })
@@ -282,6 +271,36 @@ impl Registry {
 }
 
 impl Skill {
+    pub fn is_category(&self) -> bool {
+        self.kind == Kind::Category
+    }
+    pub fn key(&self) -> &str {
+        self.route.as_deref().unwrap_or(&self.id)
+    }
+    pub fn title(&self) -> String {
+        text(&self.name).map(String::from).unwrap_or_else(|| {
+            self.key()
+                .split('-')
+                .map(|s| format!("{}{}", s[..1].to_uppercase(), &s[1..]))
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+    }
+    fn configured_description(&self) -> Option<&str> {
+        text(&self.category_description).or_else(|| text(&self.description))
+    }
+    pub fn summary(&self) -> String {
+        self.configured_description()
+            .map(String::from)
+            .unwrap_or_else(|| format!("Skills for {}", self.key().replace('-', " ")))
+    }
+    pub fn uri(&self) -> String {
+        if self.is_category() {
+            format!("skill://skillhub/categories/{}.md", self.key())
+        } else {
+            format!("skill://skillhub/{}/SKILL.md", self.id)
+        }
+    }
     pub(crate) fn root(&self, store: &Store) -> Option<(std::path::PathBuf, bool)> {
         if self.source.starts_with("./") {
             let local = store.base.join(&self.source).canonicalize().ok()?;
@@ -299,33 +318,38 @@ impl Skill {
     pub fn read(&self, store: &Store, path: &str) -> Option<String> {
         crate::sync::document(store, self, path)
     }
+    pub fn short_path(&self, store: &Store) -> String {
+        format!(
+            "{}.md{}",
+            self.id,
+            crate::sync::sections::hint(store, self, "SKILL.md")
+        )
+    }
     pub fn append_listing(&self, store: &Store, md: &mut String) {
-        let item = self.listing(store);
         let suffix = crate::sync::sections::hint(store, self, "SKILL.md");
         md.push_str(&format!(
-            "\n- [{}.md{suffix}](skill://skillhub/{}/SKILL.md{suffix}) [{}]",
+            "\n- [{}.md{suffix}]({}{suffix}) [{}]",
             self.id,
-            self.id,
+            self.uri(),
             self.priority.label()
         ));
-        if let Some(desc) = item["description"].as_str() {
+        if let Some(desc) = self.description(store) {
             md.push(' ');
-            md.push_str(desc);
+            md.push_str(&desc);
         }
     }
-    pub fn listing(&self, store: &Store) -> Value {
-        let description = text(&self.category_description)
-            .or_else(|| text(&self.description))
-            .map(String::from)
-            .or_else(|| {
-                let md = self.read(store, "SKILL.md")?.replace("\r\n", "\n");
-                let (header, _) = md
-                    .trim_start_matches('\u{feff}')
-                    .strip_prefix("---\n")?
-                    .split_once("\n---")?;
-                let fields: Value = serde_yaml_ng::from_str(header).ok()?;
-                Some(fields["description"].as_str()?.to_owned())
-            });
-        json!({"id":self.id,"priority":self.priority,"uri":format!("skill://skillhub/{}/SKILL.md",self.id),"description":description})
+    pub fn description(&self, store: &Store) -> Option<String> {
+        if self.is_category() {
+            return Some(self.summary());
+        }
+        self.configured_description().map(String::from).or_else(|| {
+            let md = self.read(store, "SKILL.md")?.replace("\r\n", "\n");
+            let (header, _) = md
+                .trim_start_matches('\u{feff}')
+                .strip_prefix("---\n")?
+                .split_once("\n---")?;
+            let fields: Value = serde_yaml_ng::from_str(header).ok()?;
+            Some(fields["description"].as_str()?.to_owned())
+        })
     }
 }

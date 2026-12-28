@@ -43,18 +43,30 @@ Skill Hub creates `skill-hub.json` beside the executable and stores profile data
 Put a local skill in `skills/demo/SKILL.md` beside the executable. Call `add_skill` with the following arguments.
 
 ```json
-{"id":"demo","source":"./skills/demo","category":"examples"}
+{"id":"demo","source":"./skills/demo"}
 ```
 
-Call `skills_catalog` with `{"category":"examples"}` to see the new category. Use `edit_skill` to set the priority to `high`, `medium` (default) or `low`. Setting `hidden` to true keeps an entry accessible by URI while omitting it from category listings. Use `get_skill` to inspect a registration and `delete_skill` to remove it without deleting files.
+Then call `add_skill` again to publish the guide in a category.
 
-Use `edit_category` to set a name, description, inline Markdown or the `tool` flag. Removing these settings with `delete_category` keeps assigned skills. Clients that cache tool lists may need to reconnect.
+```json
+{"id":"examples","type":"category","description":"Choose a sample workflow.","children":["demo"]}
+```
+
+Open `skills_catalog` with `{"category":"examples"}`. The same page is available through `skills_for_examples` and `skill://skillhub/categories/examples.md`. Set `tool` to `false` on a category to disable its dedicated tool.
+
+Each entry in the `skills` array has a unique ID. Omit `type` for a regular skill. Give a guide a `source`, inline `markdown` or just a list of `children` to generate a guide from their descriptions. Categories can also be empty. A child can belong to multiple categories and guides. List each child once per parent and avoid cycles.
+
+Use `edit_skill` to replace a parent's `children` list or set an entry's priority to `mandatory`, `high`, `medium` (default) or `low`. Removing a skill from every category keeps it readable through its URI and parent guides. Use `get_skill` to inspect its settings. Before calling `delete_skill`, remove references from other guides. Deleting a category leaves its children registered. The category tools `add_category`, `edit_category` and `delete_category` operate on the same entries.
+
+### Upgrading an existing catalog
+
+Back up `skill-hub.json` before upgrading. At startup Skill Hub converts the old `categories`, `category` and `hidden` settings into category entries with explicit children. Previously hidden entries remain unlisted. If a category shares a skill's ID, the category gets a `category-` prefix and keeps its original URI and tool name through `route`. Update scripts that edit visibility to change the category's `children` list. Reconnect clients that cache tool schemas. To downgrade, restore the previous executable and configuration together.
 
 ## Sync sources
 
 Use a system Git installation for HTTPS repositories (optional `#ref`). For `npm:@playwright/cli` and `composer:laravel/boost`, Skill Hub uses Bun through CLI Hub. It downloads its own copy of CLI Hub if necessary. Composer runs through `php-cli-runtime@latest`. Only configure sources and runtimes you trust.
 
-Automatic checks start in the background and run at most once per 24 hours per remote source. Set `SKILLHUB_DISABLE_AUTO_SYNC=1` to skip automatic source checks. Call `update` with `{}` to force a check, `{"skill":"wordcraft"}` for one source or `{"category":"documents"}` for a category. Each distinct source is checked once per call, including all aliases sharing it. The result summarizes updates and identifies any failed sources by alias.
+Automatic checks start in the background and run at most once per 24 hours per remote source. Set `SKILLHUB_DISABLE_AUTO_SYNC=1` to skip automatic source checks. Call `update` with `{}` to force a check, `{"skill":"wordcraft"}` for a skill and its descendants or `{"category":"documents"}` for a category. Each distinct source is checked once per call, including all aliases sharing it. The result summarizes updates and identifies any failed sources by alias.
 
 Skill Hub keeps a full copy of each remote package in the profile, including scripts, templates and binary assets. All aliases for the same source share this copy. Clearing `%TEMP%/skillhub/sources` removes only the working checkout. Skill Hub excludes Git metadata and rejects symbolic links, junctions and special files. It verifies the copy, entry points, fallbacks and relative Markdown links before switching versions. Failed checks leave the working version active. Older versions stay on disk so paths already returned to clients continue to work.
 
@@ -68,7 +80,7 @@ After upgrading from a Markdown-only snapshot, call `update` once or wait for th
 
 ## Keep a short catalog in agent instructions
 
-Create or choose an existing UTF-8 Markdown file. Call `agent_install` with its absolute path, for example `{"path":"C:/Work/AGENTS.md"}`. This grants Skill Hub permission to keep one section between `<!-- SKILLHUB_START -->` and `<!-- SKILLHUB_END -->` current. Both this section and `skills_catalog({})` show visible mandatory skills with their descriptions above the categories. Each category lists short paths by priority, with hidden skills from `children` in parentheses, for example `demo.md (helper)`. The instructions tell agents to ask before creating a local `project-skills` skill for recurring tasks. The skill stores brief usage notes and must tell agents to ask for approval before revising guidance they find ineffective or outdated during use. Full skill descriptions and category instructions are available on demand.
+Create or choose an existing UTF-8 Markdown file. Call `agent_install` with its absolute path, for example `{"path":"C:/Work/AGENTS.md"}`. This grants Skill Hub permission to keep one section between `<!-- SKILLHUB_START -->` and `<!-- SKILLHUB_END -->` current. Both this section and `skills_catalog({})` show visible mandatory skills with their descriptions above the categories. Each category lists short paths by priority, with direct children in parentheses, for example `demo.md (helper)`. The instructions tell agents to ask before creating a local `project-skills` skill for recurring tasks. The skill stores brief usage notes and must tell agents to ask for approval before revising guidance they find ineffective or outdated during use. Full skill descriptions and category instructions are available on demand.
 
 The `agentFiles` array stores the supplied paths. Skill Hub watches `skill-hub.json` while running. Five seconds after the last edit, it refreshes registered sections automatically, including when an editor replaces the file or an MCP tool saves it. No catalog request is needed. Invalid settings leave the last applied catalog and sections available until you fix the file. Skill Hub also refreshes sections at startup and after source updates. Skill Hub silently skips missing files and resumes updates on the next refresh after a file returns to its registered path. It does not search for moved files, recreate them or follow filesystem links. To stop updates, remove the path from the array. To register a moved file, call `agent_install` again with the new path.
 
@@ -80,7 +92,7 @@ Some agents choose skills from their own skills folder and overlook the catalog 
 {"path":"C:/Users/me/.codex/skills"}
 ```
 
-For Claude Code, use `C:/Users/me/.claude/skills`. Every visible skill appears as `<skill>/SKILL.md` with its name, a one-sentence description, the full guide and links to related skills. A description also names hidden skills listed in `children`, for example `Also includes: helper.` The agent can read the guide directly and opens linked skills through Skill Hub.
+For Claude Code, use `C:/Users/me/.claude/skills`. Each category and each of its direct children appears once as `<skill>/SKILL.md` with its name, a one-sentence description, the full guide and links to related skills. A description also names direct children, for example `Also includes: helper.` The agent can read the guide directly and opens linked skills through Skill Hub.
 
 Skill Hub updates the copies at startup, after settings change and after source updates. Hiding or deleting a skill removes its copy. Your own skills stay unchanged, including one that has the same name as a Skill Hub entry. In that case, Skill Hub reports the conflict and skips the entry.
 

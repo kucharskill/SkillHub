@@ -168,7 +168,9 @@ impl ServerHandler for Handler {
             && let Ok((_, reg)) = self.hub.profile.store.catalog()
             && let Some(s) = reg.skills.iter().find(|s| s.id == id)
         {
-            group = s.category.clone();
+            group = reg
+                .parent_category(s)
+                .map_or_else(|| s.key().to_owned(), |p| p.key().to_owned());
             operation = crate::sync::sections::relative(id, &path)
         }
         let label = format!("{group} {operation}");

@@ -1,7 +1,7 @@
 use super::{Skill, Store};
 use crate::registry::Registry;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write;
 
 const LIMIT: usize = 20_000;
@@ -62,7 +62,7 @@ pub fn shortcut(input: &str) -> (&str, String) {
 
 // Match standalone mentions in prose and exact single-backtick spans only.
 // Leave qualified names, paths, escapes and existing Markdown links intact.
-pub(super) fn link_descendants(md: String, ids: &BTreeSet<&str>) -> String {
+pub(super) fn link_descendants(md: String, ids: &BTreeMap<&str, &Skill>) -> String {
     if ids.is_empty() {
         return md;
     }
@@ -115,9 +115,9 @@ pub(super) fn link_descendants(md: String, ids: &BTreeSet<&str>) -> String {
                 .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
                 .next()
                 .unwrap();
-            if !ids.contains(id) {
+            let Some(child) = ids.get(id) else {
                 continue;
-            }
+            };
             let end = span.start + pos + 1 + id.len() + usize::from(inline);
             if inline && (end != span.end || !raw.ends_with('`')) {
                 continue;
@@ -136,7 +136,7 @@ pub(super) fn link_descendants(md: String, ids: &BTreeSet<&str>) -> String {
                 }
             }
             out.push_str(&md[cursor..start]);
-            write!(out, "[{id}](skill://skillhub/{id}/SKILL.md)").unwrap();
+            write!(out, "[{id}]({})", child.uri()).unwrap();
             cursor = end;
         }
     }
@@ -445,7 +445,10 @@ mod tests {
     }
     #[test]
     fn child_mentions() {
-        let convert = |md: &str| link_descendants(md.to_owned(), &BTreeSet::from(["helper"]));
+        let helper: Skill =
+            serde_json::from_str(r#"{"id":"helper","source":"./skills/helper"}"#).unwrap();
+        let convert =
+            |md: &str| link_descendants(md.to_owned(), &BTreeMap::from([("helper", &helper)]));
         let link = "[helper](skill://skillhub/helper/SKILL.md)";
         assert_eq!(
             convert("$helper, /helper. (`$helper`) `/helper`"),

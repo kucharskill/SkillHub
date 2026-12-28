@@ -1,4 +1,4 @@
-use crate::registry::{Category, Registry, Skill};
+use crate::registry::{Registry, Skill};
 use crate::reply::{Reply, render};
 use crate::store::Store;
 use rmcp::{ErrorData, RoleServer, ServerHandler, model::*, service::RequestContext};
@@ -24,7 +24,7 @@ fn tools(reg: &Registry) -> Vec<Tool> {
         ),
         tool(
             "agent_skills_install",
-            "Register an existing agent skills folder by absolute path, for example C:/Users/me/.codex/skills, and copy every visible Skill Hub skill there as <skill>/SKILL.md. Skill Hub then keeps its copies current and removes copies of hidden or deleted skills. Other skills in the folder stay unchanged.",
+            "Register an existing agent skills folder by absolute path, for example C:/Users/me/.codex/skills, and copy every visible Skill Hub skill there as <skill>/SKILL.md. Skill Hub then keeps its copies current and removes copies of unlisted or deleted skills. Other skills in the folder stay unchanged.",
             json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false}),
         ),
         tool(
@@ -49,7 +49,7 @@ fn tools(reg: &Registry) -> Vec<Tool> {
         ),
         tool(
             "get_skill",
-            "Get a configured skill by alias, including hidden skills.",
+            "Get a configured skill by alias, including unlisted skills.",
             id.clone(),
         ),
         tool(
@@ -59,33 +59,35 @@ fn tools(reg: &Registry) -> Vec<Tool> {
         ),
         tool(
             "delete_category",
-            "Clear category settings. Assigned skills keep the category with default settings.",
+            "Remove the category. Its children remain registered.",
             id.clone(),
         ),
     ];
-    let mut skill = json!(schemars::schema_for!(Skill));
+    let skill = json!(schemars::schema_for!(Skill));
     list.push(tool(
         "add_skill",
-        "Register a skill. Its category is inferred automatically.",
+        "Register a skill or category. Publish skills by adding their IDs to category children. Omit source for inline Markdown or a group of children.",
         skill.clone(),
     ));
-    skill["required"] = json!(["id"]);
+    let mut category = skill.clone();
     list.push(tool(
         "edit_skill",
         "Change selected fields of an existing skill by alias.",
         skill,
     ));
-    let mut category = json!(schemars::schema_for!(Category));
-    category["properties"]["id"] = json!({"type":"string"});
-    category["required"] = json!(["id"]);
+
+    category["properties"]
+        .as_object_mut()
+        .unwrap()
+        .remove("type");
     list.push(tool(
         "add_category",
-        "Define an empty category with optional settings.",
+        "Register a category with optional Markdown and child IDs.",
         category.clone(),
     ));
     list.push(tool(
         "edit_category",
-        "Override settings on a declared or inferred category. Use null to clear a field.",
+        "Edit a category and its direct children. Use null to clear a field.",
         category,
     ));
     for (key, view) in reg.views() {
@@ -167,18 +169,8 @@ impl Store {
                 .get(key)
                 .filter(|v| !dynamic || v.tool)
                 .ok_or("Unknown or disabled category")?;
-            let mut md = format!("# {}\n\n{}", v.name, v.description);
-            if let Some(guide) = v.markdown {
-                md.push_str("\n\n");
-                md.push_str(&crate::sync::sections::suggest(self, &reg, guide))
-            }
-            if !v.skills.is_empty() {
-                md.push_str("\n\n## Skills\n")
-            }
-            for s in &v.skills {
-                s.append_listing(self, &mut md);
-            }
-            Ok(md)
+            crate::sync::read_document(self, &reg, v.node, "SKILL.md")
+                .ok_or_else(|| "Category unavailable".into())
         };
         let read = |alias: &str, path: &str| -> Result<String, String> {
             let s = reg
@@ -209,12 +201,13 @@ impl Store {
                     .and_then(|s| s.strip_prefix("skill://skillhub/"))
                     .and_then(|s| s.split_once('/'))
                     .ok_or("Invalid skill URI")?;
-                if alias == "categories"
-                    && let Some(key) = path
+                if alias == "categories" {
+                    let (key, frag) = path.split_once('#').unwrap_or((path, ""));
+                    let v = key
                         .strip_suffix(".md")
-                        .filter(|k| crate::registry::valid_id(k))
-                {
-                    category(key, false)?
+                        .and_then(|k| views.get(k))
+                        .ok_or("Unknown category")?;
+                    read(&v.node.id, &format!("SKILL.md#{frag}"))?
                 } else {
                     read(alias, path)?
                 }
@@ -251,25 +244,14 @@ impl Store {
             }
             "add_skill" | "edit_skill" | "delete_skill" | "add_category" | "edit_category"
             | "delete_category" => {
-                let (action, kind) = name.split_once('_').unwrap();
+                let (action, _) = name.split_once('_').unwrap();
                 let verb = match action {
                     "add" => "Added",
                     "edit" => "Updated",
                     _ => "Removed",
                 };
-                let uri = if kind == "category" {
-                    format!("skill://skillhub/categories/{id}.md")
-                } else {
-                    format!("skill://skillhub/{id}/SKILL.md")
-                };
-                let inferred =
-                    name == "delete_category" && reg.skills.iter().any(|s| s.category == id);
-                self.change(name, args)?;
-                if inferred {
-                    format!("Removed settings for {uri}. Category still in use.")
-                } else {
-                    format!("{verb} {uri}")
-                }
+                let uri = self.change(name, args)?;
+                format!("{verb} {uri}")
             }
             _ if fields.is_empty() => category(
                 name.strip_prefix("skills_for_").ok_or("Unknown tool")?,

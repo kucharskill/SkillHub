@@ -21,15 +21,30 @@ pub fn summary(store: &Store, reg: &Registry) -> String {
 }
 
 fn render_summary(store: &Store, reg: &Registry, in_agent_file: bool) -> String {
-    let mut mandatory = Vec::new();
+    let mandatory = reg
+        .published()
+        .filter(|s| s.priority == crate::registry::Priority::Mandatory)
+        .map(|s| {
+            let mut entry = format!("- {}", s.short_path(store));
+            if let Some(desc) = s
+                .description(store)
+                .map(|d| inline(&d))
+                .filter(|d| !d.is_empty())
+            {
+                entry.push_str(&format!("  \n  {desc}"));
+            }
+            entry
+        })
+        .collect::<Vec<_>>();
     let mut lines = Vec::new();
-    for (id, v) in reg.views() {
+    for v in reg.views().into_values() {
         let name = inline(&v.name)
             .replace('\\', "\\\\")
             .replace('[', "\\[")
             .replace(']', "\\]");
         let mut line = format!(
-            "- [{name}](skill://skillhub/categories/{id}.md)  \n  {}",
+            "- [{name}]({})  \n  {}",
+            v.node.uri(),
             inline(&v.description)
         );
         let groups = v
@@ -39,26 +54,12 @@ fn render_summary(store: &Store, reg: &Registry, in_agent_file: bool) -> String 
                 let aliases = group
                     .iter()
                     .map(|s| {
-                        let path = format!(
-                            "{}.md{}",
-                            s.id,
-                            crate::sync::sections::hint(store, s, "SKILL.md")
-                        );
-                        if s.priority == crate::registry::Priority::Mandatory {
-                            let mut entry = format!("- {path}");
-                            if let Some(desc) = s.listing(store)["description"].as_str() {
-                                let desc = inline(desc);
-                                if !desc.is_empty() {
-                                    entry.push_str(&format!("  \n  {desc}"));
-                                }
-                            }
-                            mandatory.push(entry);
-                        }
-                        let hidden = reg.hidden_children(s);
-                        if hidden.is_empty() {
+                        let path = s.short_path(store);
+                        let names = reg.child_names(s);
+                        if names.is_empty() {
                             path
                         } else {
-                            format!("{path} ({hidden})")
+                            format!("{path} ({names})")
                         }
                     })
                     .collect::<Vec<_>>()

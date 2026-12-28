@@ -21,10 +21,7 @@ fn load(profile: &Profile) -> io::Result<Inventory> {
                 .map(|s| {
                     (
                         format!("{}.md", s.id),
-                        s.listing(&profile.store)["description"]
-                            .as_str()
-                            .unwrap_or_default()
-                            .to_owned(),
+                        s.description(&profile.store).unwrap_or_default(),
                     )
                 })
                 .collect();
