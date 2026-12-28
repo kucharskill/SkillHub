@@ -316,7 +316,9 @@ test('agent files preserve user text and resume updates at the registered path',
   assert.match(data,/categories\/writing\.md\)\s+Writing tasks/);
   assert.match(data,/High: demo\.md\./);
   assert.doesNotMatch(data,/demo\/SKILL\.md/);
-  assert.match(data,/SKILLS\.md/);
+  assert.match(data,/ask the user before creating the local skill `project-skills`\. Wait for approval\./);
+  assert.match(data,/update existing entries, avoid duplicates and remove obsolete or permanently unavailable skills/);
+  assert.doesNotMatch(data,/SKILLS\.md/);
   assert.match(data,/assigned Skill Hub maintainer.*messaging is available.*affected URI/);
   assert.match(data,/Omit secrets.*self-messages.*without waiting for a reply/);
   assert.deepEqual(JSON.parse(await readFile(s.config)).agentFiles,[path]);
