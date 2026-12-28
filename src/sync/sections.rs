@@ -323,6 +323,24 @@ fn required_header(id: &str, md: &str) -> (String, usize) {
     }
 }
 
+// Preserve saved links to the old generated headings without shadowing author headings.
+pub(super) fn legacy_fragment(md: &str, fragment: &str, related: &str) -> Option<String> {
+    if related.is_empty()
+        || !matches!(
+            fragment,
+            "skills" | "related-skills-available-through-skill-hub"
+        )
+    {
+        return None;
+    }
+    let list = headings(md);
+    if list.iter().any(|h| h.slug == fragment) {
+        return None;
+    }
+    let start = md.len() - related.trim_start().len();
+    list.into_iter().find(|h| h.start == start).map(|h| h.slug)
+}
+
 pub(super) fn select(
     uri: &str,
     fragment: &str,

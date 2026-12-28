@@ -137,7 +137,7 @@ test('loopback authentication, port fallback, single instance and restored sessi
   assert.equal(modernCatalog.content[0].text,'No categories.');
   await s.call('add_category',{id:'demo'});
   await s.restart();
-  assert.match(await s.call('skills_for_demo'),/^# Demo/);
+  assert.match(await s.call('skills_for_demo'),/^Content: Full document[\s\S]*\n---\n\n# Demo\n\nSkills for demo$/);
   const logs=await s.rpc('tools/call',{name:'logs',arguments:{}});
   assert.ok(JSON.parse(logs.content[0].text).events.length);
 });
@@ -510,12 +510,12 @@ test('mandatory parents expose scope, contents and related skills without inheri
   assert.ok(!(await read('helper.md')).includes('MANDATORY'));
   const toc=await read('editor.md#toc');
   assert.ok(toc.includes('priority: mandatory')&&toc.includes('Edit prose except prompts.'));
-  for(const slug of ['guide','first','last','related-skills-available-through-skill-hub']){
+  for(const slug of ['guide','first','last','related-skills']){
     const uri='skill://skillhub/editor/SKILL.md#'+slug;
     const section=await s.call('skills_read',{uri});
     assert.equal(section,await read('editor.md#'+slug));
     assert.ok(section.includes('('+uri+') **(current)**')&&section.includes('description: MANDATORY'));
-    for(const target of ['guide','first','last','related-skills-available-through-skill-hub'])
+    for(const target of ['guide','first','last','related-skills'])
       assert.ok(section.includes('SKILL.md#'+target+')'));
     assert.equal(section.split('skill://skillhub/helper/SKILL.md').length,2);
   }
@@ -545,7 +545,7 @@ test('mentions follow shared descendants but related lists stop at direct childr
     await s.call('add_skill',{id,children,category:id==='leaf'?'other':'demo',source:'./skills/'+id,hidden:id!=='root'});
   }
   const read=()=>s.call('skills_catalog',{skill:'root.md#guide'});
-  const [body,related]=(await read()).split('## Related skills available through Skill Hub');
+  const [body,related]=(await read()).split('## Related skills');
   const link='skill://skillhub/leaf/SKILL.md#toc';
   assert.ok(body.includes(link)&&body.includes('skill://skillhub/middle/SKILL.md')&&body.includes('$outside'));
   assert.ok(related.includes('left.md')&&related.includes('right.md')&&!related.includes('leaf.md')&&!related.includes('middle.md'));
@@ -577,8 +577,8 @@ test('related skills follow priority, allow shared hidden children and preserve 
   assert.ok(!(await read('child/note.md')).includes(link));
   assert.ok((await readFile(join(s.dir,'skills/parent/note.md'),'utf8')).includes('`$large`'));
   const toc=await read('parent.md#toc');
-  assert.ok(toc.includes('#related-skills-available-through-skill-hub'));
-  assert.ok((await read('parent.md#related-skills-available-through-skill-hub')).includes(link));
+  assert.ok(toc.includes('#related-skills'));
+  assert.ok((await read('parent.md#related-skills')).includes(link));
   const cat=await s.call('skills_catalog',{category:'demo'});
   assert.ok(!cat.includes('large.md')&&cat.includes('child.md'));
   assert.equal(await readFile(join(s.dir,'skills','parent','SKILL.md'),'utf8'),'# parent\n');
@@ -656,6 +656,10 @@ test('one graph drives shared, virtual and nested entries across all readers',as
   assert.doesNotMatch(summary,/orphan/);
   assert.match(await read('orphan.md'),/Private guide/);
   const first=await read('first.md');
+  assert.match(first,/^Content: Full document[\s\S]*Document size:[\s\S]*## Related skills\n/);
+  assert.doesNotMatch(first,/Local (root|file)/);
+  assert.equal(await read('first.md#skills'),await read('first.md#related-skills'));
+  assert.equal(await read('group.md#related-skills-available-through-skill-hub'),await read('group.md#related-skills'));
   assert.equal(first,await s.call('skills_for_first'));
   assert.equal(first,await s.call('skills_read',{uri:'skill://skillhub/categories/first.md'}));
   assert.match(await read('second.md'),/categories\/first\.md/);
@@ -670,7 +674,10 @@ test('one graph drives shared, virtual and nested entries across all readers',as
   await mkdir(folder);
   await s.call('agent_skills_install',{path:folder});
   assert.deepEqual((await readdir(folder)).sort(),['first','group','leaf','second']);
-  assert.ok((await readFile(join(folder,'first','SKILL.md'),'utf8')).endsWith(first));
+  const copy=await readFile(join(folder,'first','SKILL.md'),'utf8');
+  assert.ok(copy.endsWith(first.slice(first.indexOf('\n\n---\n\n')+7)));
+  assert.doesNotMatch(copy,/Document size:/);
+  assert.doesNotMatch(summary,/## Related skills|Document size:/);
   assert.equal(await s.call('add_skill',{type:'category',id:'third',children:['leaf']}),'Added skill://skillhub/categories/third.md');
   assert.match(await s.call('skills_for_third'),/Leaf guide/);
   await s.call('delete_category',{id:'third'});

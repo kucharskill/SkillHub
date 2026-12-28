@@ -238,13 +238,9 @@ impl Registry {
         if parent.children.is_empty() {
             return String::new();
         }
-        let mut md = if parent.is_category() {
-            String::from("\n\n## Skills\n")
-        } else {
-            String::from(
-                "\n\n## Related skills available through Skill Hub\n\nEach related skill has its own priority. Read relevant skills with `skills_read` using the linked URI.\n",
-            )
-        };
+        let mut md = String::from(
+            "\n\n## Related skills\n\nEach skill has its own priority. Read relevant skills using the linked URI.\n",
+        );
         for child in self.children(parent) {
             child.append_listing(store, &mut md);
         }

@@ -229,6 +229,8 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
         } else {
             md
         };
+        let alias = sections::legacy_fragment(md, fragment, &related);
+        let fragment = alias.as_deref().unwrap_or(fragment);
         let body = sections::select(
             &uri,
             fragment,
@@ -236,7 +238,7 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
             mandatory.then_some(s.id.as_str()),
             &related,
         )?;
-        if matches!(mode, Mode::Copy(_)) || (s.is_category() && fragment.is_empty()) {
+        if matches!(mode, Mode::Copy(_)) {
             return Some(format!("{location}{body}"));
         }
         let header = sections::metadata(md, &s.id, raw, fragment, &uri)?;
