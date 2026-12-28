@@ -80,7 +80,7 @@ Some agents choose skills from their own skills folder and overlook the catalog 
 {"path":"C:/Users/me/.codex/skills"}
 ```
 
-For Claude Code, use `C:/Users/me/.claude/skills`. Every visible skill appears as `<skill>/SKILL.md` with its name, a one-sentence description, the full guide and links to related skills. The agent can read the guide directly and opens linked skills through Skill Hub.
+For Claude Code, use `C:/Users/me/.claude/skills`. Every visible skill appears as `<skill>/SKILL.md` with its name, a one-sentence description, the full guide and links to related skills. A description also names hidden skills listed in `children`, for example `Also includes: helper.` The agent can read the guide directly and opens linked skills through Skill Hub.
 
 Skill Hub updates the copies at startup, after settings change and after source updates. Hiding or deleting a skill removes its copy. Your own skills stay unchanged, including one that has the same name as a Skill Hub entry. In that case, Skill Hub reports the conflict and skips the entry.
 

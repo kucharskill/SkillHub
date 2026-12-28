@@ -27,7 +27,7 @@ fn managed(path: &Path) -> bool {
     read().unwrap_or(false)
 }
 
-fn first_sentence(text: &str) -> String {
+fn first_sentence(text: &str, limit: usize) -> String {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let end = text
         .match_indices(['.', '!', '?'])
@@ -40,22 +40,47 @@ fn first_sentence(text: &str) -> String {
         })
         .unwrap_or(text.len());
     let text = &text[..end];
-    if text.chars().count() <= DESCRIPTION {
+    if text.chars().count() <= limit {
         return text.to_owned();
     }
-    let short: String = text.chars().take(DESCRIPTION - 3).collect();
+    let short: String = text.chars().take(limit.saturating_sub(3)).collect();
     let short = short.rsplit_once(' ').map_or(short.as_str(), |(s, _)| s);
     format!("{short}...")
+}
+
+// Hidden skills have no copy of their own, so their parent's description names them.
+fn describe(text: &str, reg: &Registry, skill: &Skill) -> String {
+    let mut hidden: Vec<_> = skill
+        .children
+        .iter()
+        .filter_map(|id| reg.skills.iter().find(|s| &s.id == id && s.hidden))
+        .collect();
+    hidden.sort_by_key(|s| s.priority);
+    let names = hidden
+        .iter()
+        .map(|s| s.id.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let suffix = if names.is_empty() {
+        String::new()
+    } else {
+        format!(" Also includes: {names}.")
+    };
+    let mut text = first_sentence(text, DESCRIPTION.saturating_sub(suffix.chars().count() + 1));
+    if text.is_empty() {
+        text = format!("Skill Hub guide: {}", skill.id);
+    }
+    if !suffix.is_empty() && !text.ends_with(['.', '!', '?']) {
+        text.push('.');
+    }
+    text + &suffix
 }
 
 // None means that the skill is not available yet. Keep any previous copy.
 fn copy(store: &Store, reg: &Registry, skill: &Skill) -> Option<String> {
     let body = crate::sync::copy_document(store, reg, skill)?;
     let item = skill.listing(store);
-    let mut description = first_sentence(item["description"].as_str().unwrap_or_default());
-    if description.is_empty() {
-        description = format!("Skill Hub guide: {}", skill.id);
-    }
+    let description = describe(item["description"].as_str().unwrap_or_default(), reg, skill);
     let mut fields = serde_yaml_ng::Mapping::new();
     fields.insert("name".into(), skill.id.as_str().into());
     fields.insert("description".into(), description.into());
@@ -174,12 +199,43 @@ mod tests {
 
     #[test]
     fn descriptions_keep_one_sentence_within_the_limit() {
-        assert_eq!(first_sentence("Edit\n files. Use it now."), "Edit files.");
         assert_eq!(
-            first_sentence("Use three.js 0.180 here"),
+            first_sentence("Edit\n files. Use it now.", DESCRIPTION),
+            "Edit files."
+        );
+        assert_eq!(
+            first_sentence("Use three.js 0.180 here", DESCRIPTION),
             "Use three.js 0.180 here"
         );
-        let long = first_sentence(&"słowo ".repeat(400));
+        let long = first_sentence(&"słowo ".repeat(400), DESCRIPTION);
         assert!(long.chars().count() <= DESCRIPTION && long.ends_with("słowo..."));
+    }
+
+    #[test]
+    fn descriptions_name_only_direct_hidden_children() {
+        let reg = Registry::parse(&json!({"skills":[
+            {"id":"parent","source":"./skills/a","category":"x","children":["low","shown","high"]},
+            {"id":"low","source":"./skills/a","category":"x","hidden":true,"children":["nested"]},
+            {"id":"shown","source":"./skills/a","category":"x"},
+            {"id":"high","source":"./skills/a","category":"x","hidden":true,"priority":"high"},
+            {"id":"nested","source":"./skills/a","category":"x","hidden":true}
+        ]}))
+        .unwrap();
+        let parent = &reg.skills[0];
+        assert_eq!(
+            describe("Build things. More.", &reg, parent),
+            "Build things. Also includes: high, low."
+        );
+        assert_eq!(
+            describe("", &reg, parent),
+            "Skill Hub guide: parent. Also includes: high, low."
+        );
+        assert_eq!(describe("Plain", &reg, &reg.skills[2]), "Plain");
+        let long = describe(&"word ".repeat(400), &reg, parent);
+        assert!(long.chars().count() <= DESCRIPTION);
+        assert!(
+            long.ends_with("word... Also includes: high, low."),
+            "{long}"
+        );
     }
 }

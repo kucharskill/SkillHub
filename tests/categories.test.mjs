@@ -395,7 +395,7 @@ test('skill folders receive full copies and drop removed skills',async t=>{
 
   assert.match(await install(),/^Installed\.\nWarning: .*taken.*already uses this name/);
   const copy=await read('demo');
-  assert.ok(copy.startsWith("---\nname: demo\ndescription: 'Edit: files.'\nmetadata:\n  source: skillhub\n---\n"),copy.slice(0,200));
+  assert.ok(copy.startsWith("---\nname: demo\ndescription: 'Edit: files. Also includes: helper.'\nmetadata:\n  source: skillhub\n---\n"),copy.slice(0,200));
   assert.ok(copy.includes('Local root: ')&&copy.includes('Use when asked.')&&copy.includes('x'.repeat(20001)));
   assert.match(copy,/## Related skills[\s\S]*skill:\/\/skillhub\/helper\/SKILL\.md/);
   assert.doesNotMatch(copy,/#toc|Document size/);
