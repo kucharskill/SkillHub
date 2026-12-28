@@ -287,11 +287,22 @@ fn load_direct(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option<S
         if preview {
             return Some(body);
         }
-        if matches!(mode, Mode::Copy(_)) {
-            return Some(format!("{location}{body}"));
+        use crate::registry::READ_URI;
+        // A TOC or section may omit the related list even if the full guide has one.
+        let mut output = location;
+        if matches!(mode, Mode::Client(_)) {
+            output.push_str(&sections::metadata(md, &s.id, raw, fragment, &uri)?);
+            output.push_str("\n\n");
         }
-        let header = sections::metadata(md, &s.id, raw, fragment, &uri)?;
-        Some(format!("{location}{header}\n\n---\n\n{body}"))
+        if !body.contains(READ_URI) {
+            output.push_str(READ_URI);
+            output.push_str("\n\n");
+        }
+        if matches!(mode, Mode::Client(_)) {
+            output.push_str("---\n\n");
+        }
+        output.push_str(&body);
+        Some(output)
     };
     if s.source.is_empty() {
         if raw != "SKILL.md" {
@@ -382,7 +393,7 @@ fn load_direct(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option<S
         &md,
         rendered,
         format!(
-            "Local root: {local}  \nLocal file (if truncated): {document}\n\nResolve skill scripts and assets against the local root. Use skills_read for skill:// URIs.\n\n{notice}"
+            "Local root: {local}  \nLocal file (if truncated): {document}\n\nResolve skill scripts and assets against the local root.\n\n{notice}"
         ),
     )
 }

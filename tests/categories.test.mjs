@@ -764,6 +764,29 @@ test('one visible child supplies category content, sections and native copies',a
   await eventually(async()=>assert.doesNotMatch(await copy(),/Writer guide/));
 });
 
+test('URI instructions appear once in each guide, section, TOC and native copy',async t=>{
+  const s=await server(t,{skills:[
+    {id:'office',type:'category',children:['writer','helper']},
+    {id:'writer',markdown:'## Setup\nRead the instructions.',children:['helper'],priority:'mandatory'},
+    {id:'helper',markdown:'## Usage\nHello'}
+  ]});
+  const check=text=>{
+    assert.equal(text.split('skills_read(').length,2);
+    assert.ok(text.includes('`skillhub` MCP server, call `skills_read({"path":"<URI>"})`'));
+    assert.ok(text.includes('full linked URI exactly as shown'));
+  };
+  for(const path of ['office.md','writer.md','writer.md#setup','writer.md#related-skills','writer.md#toc','helper.md','helper.md#usage']){
+    const text=await s.call('skills_read',{path});
+    check(text);
+    if(path==='writer.md')assert.match(text,/## Related skills\n\nEach skill has its own priority\. On the/);
+  }
+  check(await s.call('skills_for_office'));
+  const folder=join(s.dir,'native');
+  await mkdir(folder);
+  await s.call('agent_skills_install',{path:folder});
+  for(const id of ['writer','helper','office'])check(await readFile(join(folder,id,'SKILL.md'),'utf8'));
+});
+
 test('legacy aliases keep their URI when a category has the same name',async t=>{
   const s=await server(t,{categories:{demo:{description:'Collection'}},skills:[
     {id:'demo',source:'./skills/demo',category:'demo'},

@@ -92,7 +92,7 @@ fn copy(store: &Store, reg: &Registry, skill: &Skill) -> Option<String> {
     );
     let header = serde_yaml_ng::to_string(&fields).ok()?;
     Some(format!(
-        "---\n{header}---\n\nThis is a copy from Skill Hub, refreshed automatically. Open `skill://` links through Skill Hub.\n\n{body}"
+        "---\n{header}---\n\nThis is a copy from Skill Hub, refreshed automatically.\n\n{body}"
     ))
 }
 

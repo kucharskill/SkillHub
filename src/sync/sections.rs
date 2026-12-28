@@ -394,7 +394,7 @@ pub(super) fn select(
     if fragment == "toc" {
         let first = list.first()?;
         let mut out = format!(
-            "{header}Use skills_read with the section links below. Read applicable prerequisites and mandatory instructions before proceeding.\n\n[Full document]({uri})\n\n{}",
+            "{header}Read applicable prerequisites and mandatory instructions before proceeding.\n\n[Full document]({uri})\n\n{}",
             &md[offset..first.start]
         );
         append_contents(&mut out, uri, &list, None)?;

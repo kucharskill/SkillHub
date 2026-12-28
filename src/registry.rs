@@ -4,6 +4,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
+pub(crate) const READ_URI: &str = r#"On the `skillhub` MCP server, call `skills_read({"path":"<URI>"})`. Replace `<URI>` with the full linked URI exactly as shown."#;
+
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Registry {
@@ -293,9 +295,8 @@ impl Registry {
         if parent.children.is_empty() {
             return String::new();
         }
-        let mut md = String::from(
-            "\n\n## Related skills\n\nEach skill has its own priority. Read relevant skills using the linked URI.\n",
-        );
+        let mut md =
+            format!("\n\n## Related skills\n\nEach skill has its own priority. {READ_URI}\n",);
         for child in self.children(parent) {
             let link = child.link(store, suggest.then_some(self));
             md.push_str(&format!(
