@@ -10,6 +10,7 @@ mod hub;
 mod install_cleanup;
 mod profile;
 mod registry;
+mod reply;
 mod server;
 mod settings;
 mod store;

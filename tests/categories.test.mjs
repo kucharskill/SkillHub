@@ -115,9 +115,9 @@ async function server(t,settings,{occupied=false,custom=false,gui=false,legacyYa
   async function call(name,args={},fail=false){
     const r=await rpc('tools/call',{name,arguments:args});
     assert.equal(Boolean(r.isError),fail,JSON.stringify(r.content));
-    assert.equal(r.structuredContent,undefined);
     assert.equal(r.content.length,1);
     assert.equal(r.content[0].type,'text');
+    assert.deepEqual(r.structuredContent,name==='get_skill'&&!fail?JSON.parse(r.content[0].text):undefined);
     return r.content[0].text;
   }
   return {dir,config,profile,call,rpc,headers,url,activity:()=>stderr,tools:async()=> (await rpc('tools/list')).tools,
@@ -159,7 +159,7 @@ test('Windows tray startup serves MCP without stdin',{skip:process.platform!=='w
   assert.equal(await s.call('skills_catalog'),'No categories.');
 });
 test('standalone defaults, summary, full category and local URI',async t=>{
-  const {call,dir,tools}=await server(t);
+  const {call,dir,rpc,tools}=await server(t);
   const defaults=JSON.parse(await readFile(join(dir,'skill-hub.json'),'utf8'));
   assert.equal(defaults.updatePath,'https://api.github.com/repos/kucharskill/SkillHub/releases/latest');
   assert.equal(defaults.httpPort,31323);
@@ -185,6 +185,9 @@ test('standalone defaults, summary, full category and local URI',async t=>{
   assert.match(md,/tailwindcss-3/);
   assert.equal(md,await call('skills_read',{uri:'skill://skillhub/tailwindcss/SKILL.md'}));
   assert.equal(JSON.parse(await call('get_skill',{id:'tailwindcss-4'})).hidden,true);
+  const modernSkill=await rpc('tools/call',{name:'get_skill',arguments:{id:'tailwindcss-4'}},modern);
+  assert.equal(modernSkill.structuredContent.hidden,true);
+  assert.equal(modernSkill.content[0].text,'tailwindcss-4: read response.structuredContent for the settings.');
   for(const args of [{skill:'demo',category:'documents'},{category:'invalid'},{id:'documents'},{skill:null}])await call('skills_catalog',args,true);
   await call('skills_category',{id:'documents'},true);
   await call('skills_read',{uri:'skill://skillhub/categories/documents'},true);

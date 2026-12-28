@@ -34,7 +34,7 @@ The guide links to the Tailwind CSS 3 and 4 entries. Allow the first background 
 
 Reconnect to refresh the tool list. Replace `skills_<category>` with `skills_for_<category>` and `skills_category({"id":"documents"})` with `skills_catalog({"category":"documents"})`. You can also call `skills_read` with `{"uri":"skill://skillhub/categories/documents.md"}`. Both alternatives work when the category tool is disabled.
 
-Read the single text block in `content[0].text` instead of `structuredContent`. Catalogs, categories and guides use Markdown. Registration details from `get_skill` are JSON text. Catalog edits return short confirmations with the affected URI. Check `isError` for failures.
+Read catalogs, categories and guides as Markdown in `content[0].text`. Read registration details from `get_skill` in `structuredContent`. Catalog edits return short confirmations with the affected URI. Check `isError` for failures.
 
 ## Manage the catalog
 

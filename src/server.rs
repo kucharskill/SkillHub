@@ -1,4 +1,5 @@
 use crate::registry::{Category, Registry, Skill};
+use crate::reply::{Reply, render};
 use crate::store::Store;
 use rmcp::{ErrorData, RoleServer, ServerHandler, model::*, service::RequestContext};
 use serde_json::{Value, json};
@@ -147,7 +148,7 @@ fn update_message(report: Value) -> Result<String, String> {
 }
 
 impl Store {
-    fn dispatch(&self, name: &str, args: Value) -> Result<String, String> {
+    fn dispatch(&self, name: &str, args: Value) -> Result<Reply, String> {
         let (raw, reg) = if matches!(name, "agent_install" | "update") {
             self.load()?
         } else {
@@ -226,13 +227,18 @@ impl Store {
                 )
             }
             "update" => update_message(self.update(args, false)?)?,
-            "get_skill" => raw["skills"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|s| s["id"] == id)
-                .ok_or("Unknown skill")?
-                .to_string(),
+            "get_skill" => {
+                let skill = raw["skills"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|s| s["id"] == id)
+                    .ok_or("Unknown skill")?;
+                return Ok(Reply::data(
+                    format!("{id}: read response.structuredContent for the settings."),
+                    skill.clone(),
+                ));
+            }
             "add_skill" | "edit_skill" | "delete_skill" | "add_category" | "edit_category"
             | "delete_category" => {
                 let (action, kind) = name.split_once('_').unwrap();
@@ -261,7 +267,7 @@ impl Store {
             )?,
             _ => return Err("Unknown tool or invalid arguments".into()),
         };
-        Ok(result)
+        Ok(Reply::Text(result))
     }
 }
 impl ServerHandler for Store {
@@ -285,27 +291,22 @@ impl ServerHandler for Store {
     async fn call_tool(
         &self,
         p: CallToolRequestParams,
-        _ctx: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        let modern = context
+            .protocol_version()
+            .is_some_and(|v| !v.has_initialize());
         let args = Value::Object(p.arguments.unwrap_or_default());
-        if p.name == "logs" {
+        let reply = if p.name == "logs" {
             let q = serde_json::from_value(args)
                 .map_err(|e| ErrorData::invalid_params(e.to_string(), None))?;
-            return Ok(CallToolResponse::Complete(
-                match crate::diagnostics::read(q).await {
-                    Ok(s) => CallToolResult::success(vec![ContentBlock::text(s)]),
-                    Err(e) => CallToolResult::error(vec![ContentBlock::text(e)]),
-                },
-            ));
-        }
-        let store = self.clone();
-        let result = tokio::task::spawn_blocking(move || store.dispatch(&p.name, args))
-            .await
-            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
-        let reply = match result {
-            Ok(value) => CallToolResult::success(vec![ContentBlock::text(value)]),
-            Err(message) => CallToolResult::error(vec![ContentBlock::text(message)]),
+            crate::diagnostics::read(q).await.map(Reply::Text)
+        } else {
+            let store = self.clone();
+            tokio::task::spawn_blocking(move || store.dispatch(&p.name, args))
+                .await
+                .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
         };
-        Ok(CallToolResponse::Complete(reply))
+        Ok(render(reply, modern))
     }
 }
