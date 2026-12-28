@@ -313,7 +313,7 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
         &md,
         rendered,
         format!(
-            "Local root: {local}  \nLocal file: {document}\n\nResolve skill scripts and assets against the local root. Use skills_read for skill:// URIs.\n\n{notice}"
+            "Local root: {local}  \nLocal file (if truncated): {document}\n\nResolve skill scripts and assets against the local root. Use skills_read for skill:// URIs.\n\n{notice}"
         ),
     )
 }

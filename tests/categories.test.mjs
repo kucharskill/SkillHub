@@ -14,7 +14,7 @@ const info={name:'catalog-test',version:'1'};
 function physical(text,root,file){
   const [base,doc]=text.split('\n');
   assert.equal(base.trimEnd(),'Local root: '+root.replaceAll('\\','/'));
-  assert.equal(doc,'Local file: '+file.replaceAll('\\','/'));
+  assert.equal(doc,'Local file (if truncated): '+file.replaceAll('\\','/'));
   const separator='\n\n---\n\n';
   assert.ok(text.includes(separator));
   return text.slice(text.indexOf(separator)+separator.length);
