@@ -61,10 +61,9 @@ fn links(
 ) -> io::Result<BTreeMap<String, String>> {
     let mut found = BTreeMap::new();
     for reference in markdown::references(md) {
-        let is_link = md[reference.range].starts_with('[');
         let dest = reference.link;
         if let Some(path) = markdown::target(file, &dest)? {
-            if is_link && omit(&path)? {
+            if omit(&path)? {
                 continue;
             }
             found.insert(dest, path);
@@ -576,7 +575,7 @@ mod tests {
         .unwrap();
         let dest = published(&store, &skill.source);
         fs::create_dir_all(root.join("sub")).unwrap();
-        let source = "[Related](other.md) [Guide](guide.md) [Web](https://example.org/a.md)\n\n~~~\n[Example](missing.md)\n~~~";
+        let source = "[Related](other.md) [Guide](guide.md) [Web](https://example.org/a.md)\n\n`@AGENTS.md` and `@./AGENTS.md`\n\n@missing.md\n\n`@guide.md`\n\n~~~\n[Example](missing.md)\n~~~";
         fs::write(root.join("sub/main.md"), source).unwrap();
         fs::write(root.join("other.md"), "Wrong directory").unwrap();
         fs::write(root.join("sub/guide.md"), "Available").unwrap();
@@ -587,6 +586,10 @@ mod tests {
             rendered,
             source
                 .replace("[Related](other.md)", "Related")
+                .replace(
+                    "`@guide.md`",
+                    "[`@guide.md`](skill://skillhub/demo/guide.md)"
+                )
                 .replace("(guide.md)", "(skill://skillhub/demo/guide.md)")
         );
         assert_eq!(
@@ -595,10 +598,12 @@ mod tests {
         );
         let dir = store.base.join("skills/local");
         fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join("SKILL.md"), "[More](more.md)").unwrap();
         fs::write(dir.join("more.md"), "[Demo](skill://skillhub/demo/guide.md#topic)\n\n```\n[Sample](skill://skillhub/demo/missing.md)\n```").unwrap();
         let local: Skill =
             serde_json::from_value(json!({"source":"./skills/local","id":"local"})).unwrap();
+        fs::write(dir.join("SKILL.md"), "`@missing.md`").unwrap();
+        assert!(local_dependencies(&store, std::slice::from_ref(&local)).is_err());
+        fs::write(dir.join("SKILL.md"), "[More](more.md)").unwrap();
         let required = local_dependencies(&store, &[local]).unwrap();
         assert_eq!(required, ["skill://skillhub/demo/guide.md#topic"]);
         let guarded = || publication::publish(&dest, &root, &[&skill], &required);
@@ -649,10 +654,17 @@ mod tests {
         assert!(document(&store, &skill, "../../escape.md").is_none());
         assert!(document(&store, &skill, "@source/guide.md").is_none());
         fs::remove_file(root.join("sub/next.md")).unwrap();
-        assert!(publish().is_err());
+        publish().unwrap();
+        assert!(document(&store, &skill, "next.md").is_none());
+        assert!(
+            document(&store, &skill, "SKILL.md")
+                .unwrap()
+                .ends_with("\n\n@next.md")
+        );
         assert_eq!(document(&store, &skill, "../guide.md").unwrap(), "Original");
         fs::write(root.join("sub/main.md"), "[Escape](../../escape.md)").unwrap();
         assert!(publish().is_err());
+        assert_eq!(document(&store, &skill, "../guide.md").unwrap(), "Original");
         fs::write(root.join("sub/main.md"), "Updated").unwrap();
         publish().unwrap();
         assert_eq!(document(&store, &skill, "SKILL.md").unwrap(), "Updated");
