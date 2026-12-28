@@ -94,7 +94,12 @@ fn links(
                 .to_string(),
             _ => continue,
         };
-        if let Some(path) = markdown::target(file, &dest)? {
+        let path = match markdown::target(file, &dest) {
+            // Inline code may describe a path template or a generated output.
+            Err(_) if optional => continue,
+            result => result?,
+        };
+        if let Some(path) = path {
             if is_link && omit(&path)? {
                 continue;
             }
@@ -527,6 +532,20 @@ mod tests {
             .unwrap()
             .contains("Local root: ")
         );
+    }
+    #[test]
+    fn inline_output_examples_are_not_dependencies() {
+        let examples = r#"`.../addforce.md` and `<output>\review.md`"#;
+        for optional in [false, true] {
+            assert!(
+                links("SKILL.md", examples, optional, |_| Ok(false))
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        for explicit in ["[Bad](../bad.md)", "`@../bad.md`"] {
+            assert!(links("SKILL.md", explicit, false, |_| Ok(false)).is_err());
+        }
     }
     #[test]
     fn only_local_dependencies_protect_external_files() {
