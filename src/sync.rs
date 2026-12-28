@@ -201,7 +201,17 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
             return Some(rendered);
         };
         let uri = format!("skill://skillhub/{}/{request}", s.id);
-        let rendered = sections::suggest(store, reg, &rendered);
+        let mut rendered = sections::suggest(store, reg, &rendered);
+        let mut combined;
+        let md = if raw == "SKILL.md" && !s.children.is_empty() {
+            let related = reg.related(store, s);
+            rendered.push_str(&related);
+            combined = md.to_owned();
+            combined.push_str(&related);
+            combined.as_str()
+        } else {
+            md
+        };
         let body = sections::select(&uri, fragment, rendered)?;
         let header = sections::metadata(md, &s.id, raw, fragment, &uri)?;
         Some(format!("{location}{header}\n\n---\n\n{body}"))

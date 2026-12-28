@@ -57,6 +57,9 @@ pub struct Skill {
     /// Additional Git directories relative to the repository. Entry directories are included automatically.
     #[serde(default)]
     pub sparse: Vec<String>,
+    /// Related skill IDs. Hidden skills remain readable. Use [] to remove all links.
+    #[serde(default)]
+    pub children: Vec<String>,
     /// Assigning a new id creates a category. Reserved ids are catalog, category and read.
     #[schemars(regex(pattern = "^[a-z0-9]+(-[a-z0-9]+)*$"))]
     pub category: String,
@@ -143,7 +146,59 @@ impl Registry {
                 return Err(format!("Invalid source or Markdown path for {}", s.id));
             }
         }
+        // Resolve leaves first. Cycles would send readers back to a parent.
+        let mut parents: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        let mut pending = BTreeMap::new();
+        let mut ready = vec![];
+        for skill in &r.skills {
+            let mut seen = BTreeSet::new();
+            for child in &skill.children {
+                if !ids.contains(child) || !seen.insert(child) {
+                    return Err(format!(
+                        "Unknown or duplicate child {child} of {}",
+                        skill.id
+                    ));
+                }
+                parents.entry(child).or_default().push(&skill.id);
+            }
+            if skill.children.is_empty() {
+                ready.push(skill.id.as_str());
+            } else {
+                pending.insert(skill.id.as_str(), skill.children.len());
+            }
+        }
+        while let Some(done) = ready.pop() {
+            for parent in parents.remove(done).unwrap_or_default() {
+                let left = pending.get_mut(parent).unwrap();
+                *left -= 1;
+                if *left == 0 {
+                    ready.push(parent);
+                }
+            }
+        }
+        if let Some((id, _)) = pending.iter().find(|(_, n)| **n > 0) {
+            return Err(format!("Cyclic child dependency affecting {id}"));
+        }
         Ok(r)
+    }
+
+    pub fn related(&self, store: &Store, parent: &Skill) -> String {
+        if parent.children.is_empty() {
+            return String::new();
+        }
+        let mut children = parent
+            .children
+            .iter()
+            .filter_map(|id| self.skills.iter().find(|s| &s.id == id))
+            .collect::<Vec<_>>();
+        children.sort_by_key(|s| s.priority);
+        let mut md = String::from(
+            "\n\n## Related skills available through Skill Hub\n\nRead relevant skills with `skills_read` using the linked URI.\n",
+        );
+        for child in children {
+            child.append_listing(store, &mut md);
+        }
+        md
     }
     pub fn views(&self) -> BTreeMap<&str, View<'_>> {
         let mut groups: BTreeMap<&str, Vec<&Skill>> = self
@@ -207,6 +262,20 @@ impl Skill {
     }
     pub fn read(&self, store: &Store, path: &str) -> Option<String> {
         crate::sync::document(store, self, path)
+    }
+    pub fn append_listing(&self, store: &Store, md: &mut String) {
+        let item = self.listing(store);
+        let suffix = crate::sync::sections::hint(store, self, "SKILL.md");
+        md.push_str(&format!(
+            "\n- [{}.md{suffix}](skill://skillhub/{}/SKILL.md{suffix}) [{}]",
+            self.id,
+            self.id,
+            self.priority.label()
+        ));
+        if let Some(desc) = item["description"].as_str() {
+            md.push(' ');
+            md.push_str(desc);
+        }
     }
     pub fn listing(&self, store: &Store) -> Value {
         let description = text(&self.category_description)

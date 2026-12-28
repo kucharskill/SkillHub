@@ -170,17 +170,7 @@ impl Store {
                 md.push_str("\n\n## Skills\n")
             }
             for s in &v.skills {
-                let item = s.listing(self);
-                let suffix = crate::sync::sections::hint(self, s, "SKILL.md");
-                md.push_str(&format!(
-                    "\n- [{}.md{suffix}](skill://skillhub/{}/SKILL.md{suffix}) [{}]",
-                    s.id,
-                    s.id,
-                    s.priority.label()
-                ));
-                if let Some(desc) = item["description"].as_str() {
-                    md.push_str(&format!(" {desc}"))
-                }
+                s.append_listing(self, &mut md);
             }
             Ok(md)
         };

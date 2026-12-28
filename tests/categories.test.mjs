@@ -401,3 +401,35 @@ test('short paths, contents and sections share one reader',async t=>{
   assert.match(await readFile(agent,'utf8'),/High: demo\.md#toc\./);
   assert.equal(await readFile(join(pkg,'start.md'),'utf8'),md);
 });
+
+test('related skills follow priority, allow shared hidden children and preserve the original',async t=>{
+  const s=await server(t,{skills:[]});
+  for(const id of ['parent','other','child','large']){
+    const base=join(s.dir,'skills',id);
+    await mkdir(base,{recursive:true});
+    await writeFile(join(base,'SKILL.md'),id==='large'?'# Guide\n'+'a'.repeat(21000):'# '+id+'\n');
+    await writeFile(join(base,'note.md'),'# Note');
+    await s.call('add_skill',{id,category:'demo',source:'./skills/'+id,hidden:id==='large',priority:id==='large'?'high':'medium',description:'Use '+id});
+  }
+  for(const id of ['parent','other'])await s.call('edit_skill',{id,children:['child','large']});
+  const read=skill=>s.call('skills_catalog',{skill});
+  const full=await read('parent.md');
+  assert.equal(full,await s.call('skills_read',{uri:'skill://skillhub/parent/SKILL.md'}));
+  const link='skill://skillhub/large/SKILL.md#toc';
+  assert.ok(full.includes(link)&&full.indexOf(link)<full.indexOf('skill://skillhub/child/SKILL.md'));
+  assert.ok(full.includes('Use child'));
+  assert.ok((await read('other.md')).includes(link));
+  assert.ok(!(await read('parent/note.md')).includes(link));
+  const toc=await read('parent.md#toc');
+  assert.ok(toc.includes('#related-skills-available-through-skill-hub'));
+  assert.ok((await read('parent.md#related-skills-available-through-skill-hub')).includes(link));
+  const cat=await s.call('skills_catalog',{category:'demo'});
+  assert.ok(!cat.includes('large.md')&&cat.includes('child.md'));
+  assert.equal(await readFile(join(s.dir,'skills','parent','SKILL.md'),'utf8'),'# parent\n');
+  for(const children of [['parent'],['child','child'],['missing']])await s.call('edit_skill',{id:'parent',children},true);
+  await s.call('edit_skill',{id:'child',children:['other']},true);
+  await s.call('delete_skill',{id:'large'},true);
+  await s.call('edit_skill',{id:'parent',children:[]});
+  assert.ok(!(await read('parent.md')).includes(link));
+  assert.ok((await read('other.md')).includes(link));
+});
