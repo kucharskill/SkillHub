@@ -139,7 +139,8 @@ impl Store {
             .iter()
             .find(|s| s.id == node_id)
             .ok_or("Unknown skill")?
-            .uri();
+            .link(self, (action != "delete").then_some(result))
+            .uri;
         let encoded = serde_json::to_vec_pretty(&raw).map_err(|e| e.to_string())?;
         save(&self.path(), &encoded, false).map_err(|e| e.to_string())?;
         Ok(uri)

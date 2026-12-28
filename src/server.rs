@@ -196,21 +196,11 @@ impl Store {
                 _ => return Err("Pass either category or skill, or no arguments.".into()),
             },
             "skills_read" if fields.len() == 1 => {
-                let (alias, path) = args["uri"]
+                let (s, path) = args["uri"]
                     .as_str()
-                    .and_then(|s| s.strip_prefix("skill://skillhub/"))
-                    .and_then(|s| s.split_once('/'))
-                    .ok_or("Invalid skill URI")?;
-                if alias == "categories" {
-                    let (key, frag) = path.split_once('#').unwrap_or((path, ""));
-                    let v = key
-                        .strip_suffix(".md")
-                        .and_then(|k| views.get(k))
-                        .ok_or("Unknown category")?;
-                    read(&v.node.id, &format!("SKILL.md#{frag}"))?
-                } else {
-                    read(alias, path)?
-                }
+                    .and_then(|u| reg.resolve_uri(u))
+                    .ok_or("Invalid or unknown skill URI")?;
+                read(&s.id, &path)?
             }
             "agent_install" | "agent_skills_install" if fields.len() == 1 => {
                 let path = args["path"].as_str().ok_or("Missing path")?;

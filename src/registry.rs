@@ -234,7 +234,22 @@ impl Registry {
             .iter()
             .find(|p| p.is_category() && p.children.contains(&s.id))
     }
-    pub fn related(&self, store: &Store, parent: &Skill) -> String {
+    pub fn resolve_uri(&self, uri: &str) -> Option<(&Skill, String)> {
+        let (alias, path) = uri.strip_prefix("skill://skillhub/")?.split_once('/')?;
+        if alias == "categories" {
+            let end = path.find(['#', '?']).unwrap_or(path.len());
+            let key = path[..end].strip_suffix(".md")?;
+            let s = self
+                .skills
+                .iter()
+                .find(|s| s.is_category() && s.key() == key)?;
+            Some((s, format!("SKILL.md{}", &path[end..])))
+        } else {
+            Some((self.skills.iter().find(|s| s.id == alias)?, path.to_owned()))
+        }
+    }
+
+    pub fn related(&self, store: &Store, parent: &Skill, suggest: bool) -> String {
         if parent.children.is_empty() {
             return String::new();
         }
@@ -242,7 +257,17 @@ impl Registry {
             "\n\n## Related skills\n\nEach skill has its own priority. Read relevant skills using the linked URI.\n",
         );
         for child in self.children(parent) {
-            child.append_listing(store, &mut md);
+            let link = child.link(store, suggest.then_some(self));
+            md.push_str(&format!(
+                "\n- [{}]({}) [{}]",
+                link.short,
+                link.uri,
+                child.priority.label()
+            ));
+            if let Some(desc) = child.description(store) {
+                md.push(' ');
+                md.push_str(&desc);
+            }
         }
         md
     }
@@ -264,6 +289,11 @@ impl Registry {
             })
             .collect()
     }
+}
+
+pub struct EntryLink {
+    pub short: String,
+    pub uri: String,
 }
 
 impl Skill {
@@ -314,24 +344,13 @@ impl Skill {
     pub fn read(&self, store: &Store, path: &str) -> Option<String> {
         crate::sync::document(store, self, path)
     }
-    pub fn short_path(&self, store: &Store) -> String {
-        format!(
-            "{}.md{}",
-            self.id,
-            crate::sync::sections::hint(store, self, "SKILL.md")
-        )
-    }
-    pub fn append_listing(&self, store: &Store, md: &mut String) {
-        let suffix = crate::sync::sections::hint(store, self, "SKILL.md");
-        md.push_str(&format!(
-            "\n- [{}.md{suffix}]({}{suffix}) [{}]",
-            self.id,
-            self.uri(),
-            self.priority.label()
-        ));
-        if let Some(desc) = self.description(store) {
-            md.push(' ');
-            md.push_str(&desc);
+    pub fn link(&self, store: &Store, reg: Option<&Registry>) -> EntryLink {
+        let suffix = reg.map_or("", |reg| {
+            crate::sync::sections::hint(store, reg, self, "SKILL.md")
+        });
+        EntryLink {
+            short: format!("{}.md{suffix}", self.id),
+            uri: format!("{}{suffix}", self.uri()),
         }
     }
     pub fn description(&self, store: &Store) -> Option<String> {

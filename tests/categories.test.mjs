@@ -697,3 +697,41 @@ test('legacy aliases keep their URI when a category has the same name',async t=>
   assert.equal(await s.call('edit_category',{id:'demo',description:'Revised'}),'Updated skill://skillhub/categories/demo.md');
   assert.match(await s.call('skills_catalog',{skill:'category-demo.md'}),/Revised/);
 });
+
+test('TOC hints measure generated children and resolve category routes without following cycles',async t=>{
+  const uri='skill://skillhub/categories/design.md';
+  const s=await server(t,{skills:[
+    {id:'leaf',description:'ż'.repeat(19950),markdown:'Short guide'},
+    {id:'category-design',type:'category',route:'design',markdown:'## Notes\n[Back](skill://skillhub/ref/SKILL.md)',children:['leaf']},
+    {id:'parent',children:['leaf'],description:'Parent'},
+    {id:'ref',markdown:'[Category]('+uri+') [Alias](skill://skillhub/category-design/SKILL.md) [Notes]('+uri+'#notes) [Guide](skill://skillhub/parent/SKILL.md) [A][guide] [B][guide]\n\n[guide]: '+uri+'\n'},
+    {id:'other',type:'category',children:['category-design','parent','ref']}
+  ]});
+  const summary=await s.call('skills_catalog');
+  assert.ok(summary.includes('('+uri+'#toc)'));
+  assert.ok(summary.includes('category-design.md#toc'));
+  assert.ok(summary.includes('parent.md#toc'));
+  const read=skill=>s.call('skills_catalog',{skill});
+  const md=await read('ref.md');
+  for(const target of [uri+'#toc',uri+'#notes','skill://skillhub/category-design/SKILL.md#toc','skill://skillhub/parent/SKILL.md#toc']){
+    assert.ok(md.includes('('+target+')'),target);
+    await s.call('skills_read',{uri:target});
+  }
+  assert.ok(md.includes('[guide]: '+uri+'#toc'));
+  assert.doesNotMatch(md,/#notes#toc|#toc#toc/);
+  const related=await s.call('skills_for_other');
+  assert.ok(related.includes('[category-design.md#toc]('+uri+'#toc)'));
+  assert.ok((await s.call('skills_read',{uri})).includes('ż'.repeat(19950)));
+  assert.equal(await s.call('skills_read',{uri:uri+'#toc'}),await read('category-design.md#toc'));
+  const agent=join(s.dir,'AGENTS.md');
+  await writeFile(agent,'');
+  await s.call('agent_install',{path:agent});
+  assert.ok((await readFile(agent,'utf8')).includes('('+uri+'#toc)'));
+  const native=join(s.dir,'native');
+  await mkdir(native);
+  await s.call('agent_skills_install',{path:native});
+  assert.ok((await readFile(join(native,'ref','SKILL.md'),'utf8')).includes('('+uri+'#toc)'));
+  assert.equal(await s.call('edit_category',{id:'design',children:[]}), 'Updated '+uri);
+  assert.ok(!(await read('ref.md')).includes(uri+'#toc'));
+  assert.equal(await s.call('edit_category',{id:'design',children:['leaf']}),'Updated '+uri+'#toc');
+});

@@ -182,7 +182,8 @@ pub fn copy_document(store: &Store, reg: &crate::registry::Registry, s: &Skill) 
 }
 
 enum Mode<'a> {
-    Source,
+    // Measure the guide including its child listings, without following outgoing links.
+    Preview(&'a crate::registry::Registry),
     Rendered,
     Client(&'a crate::registry::Registry),
     Copy(&'a crate::registry::Registry),
@@ -203,7 +204,7 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
     let (request, fragment) = path.split_once('#').unwrap_or((path, ""));
     let raw = request.split('?').next()?;
     let present = |md: &str, rendered: String, location: String| {
-        let (Mode::Client(reg) | Mode::Copy(reg)) = mode else {
+        let (Mode::Client(reg) | Mode::Copy(reg) | Mode::Preview(reg)) = mode else {
             return Some(rendered);
         };
         let uri = if raw == "SKILL.md" {
@@ -212,11 +213,16 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
             format!("skill://skillhub/{}/{request}", s.id)
         };
         let rendered = sections::link_descendants(rendered, &reg.descendants(s));
-        let mut rendered = sections::suggest(store, reg, &rendered);
+        let preview = matches!(mode, Mode::Preview(_));
+        let mut rendered = if preview {
+            rendered
+        } else {
+            sections::suggest(store, reg, &rendered)
+        };
         let entry = raw == "SKILL.md";
         let mandatory = entry && s.priority == crate::registry::Priority::Mandatory;
         let related = if entry {
-            reg.related(store, s)
+            reg.related(store, s, !preview)
         } else {
             String::new()
         };
@@ -238,6 +244,9 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
             mandatory.then_some(s.id.as_str()),
             &related,
         )?;
+        if preview {
+            return Some(body);
+        }
         if matches!(mode, Mode::Copy(_)) {
             return Some(format!("{location}{body}"));
         }
@@ -270,9 +279,6 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
             // Previous releases stored only Markdown. Keep it readable until a full sync succeeds.
             let file = locate(entry, raw)?;
             let md = snap.files.get(&file)?;
-            if matches!(mode, Mode::Source) {
-                return Some(md.clone());
-            }
             return present(
                 md,
                 markdown::render(&s.id, entry, &file, md, true, |dest| {
@@ -313,9 +319,6 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
     let file = locate(entry, raw)?;
     let physical = checked(&file)?;
     let md = fs::read_to_string(&physical).ok()?;
-    if matches!(mode, Mode::Source) {
-        return Some(md);
-    }
     let rendered = markdown::render(
         &s.id,
         entry,

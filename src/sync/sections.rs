@@ -18,8 +18,10 @@ fn has_heading(md: &str) -> bool {
     parser(md).any(|event| matches!(event, Event::Start(Tag::Heading { .. })))
 }
 
-pub fn hint(store: &Store, skill: &Skill, path: &str) -> &'static str {
-    if super::load_document(store, skill, path, super::Mode::Source).is_some_and(|s| large(&s)) {
+pub fn hint(store: &Store, reg: &Registry, skill: &Skill, path: &str) -> &'static str {
+    if super::load_document(store, skill, path, super::Mode::Preview(reg))
+        .is_some_and(|s| large(&s))
+    {
         "#toc"
     } else {
         ""
@@ -150,20 +152,15 @@ pub(super) fn link_descendants(md: String, ids: &BTreeMap<&str, &Skill>) -> Stri
 // Only decorate actual Markdown link destinations. Do not follow links recursively.
 pub fn suggest(store: &Store, reg: &Registry, md: &str) -> String {
     let mut hints = HashMap::new();
-    let mut out = String::new();
-    let mut cursor = 0;
-    for (event, span) in parser(md).into_offset_iter() {
-        let Event::Start(Tag::Link { dest_url, .. }) = event else {
+    let mut edits = BTreeMap::new();
+    let mut events = parser(md).into_offset_iter();
+    while let Some((event, span)) = events.next() {
+        let Event::Start(Tag::Link { dest_url, id, .. }) = event else {
             continue;
         };
-        let Some((id, path)) = dest_url
-            .strip_prefix("skill://skillhub/")
-            .and_then(|u| u.split_once('/'))
-        else {
-            continue;
-        };
-        if path.contains('#')
-            || !path
+        if !dest_url.starts_with("skill://skillhub/")
+            || dest_url.contains('#')
+            || !dest_url
                 .split('?')
                 .next()
                 .unwrap()
@@ -172,21 +169,29 @@ pub fn suggest(store: &Store, reg: &Registry, md: &str) -> String {
         {
             continue;
         }
+        // References can share a definition before or after their labels.
+        let span = events
+            .reference_definitions()
+            .get(&id)
+            .map_or(span, |def| def.span.clone());
         let Some(pos) = md[span.clone()].rfind(dest_url.as_ref()) else {
             continue;
         };
         let suffix = hints.entry(dest_url.to_string()).or_insert_with(|| {
-            reg.skills
-                .iter()
-                .find(|s| s.id == id)
-                .map_or("", |s| hint(store, s, path))
+            reg.resolve_uri(&dest_url)
+                .map_or("", |(s, path)| hint(store, reg, s, &path))
         });
         if !suffix.is_empty() {
             let end = span.start + pos + dest_url.len();
-            out.push_str(&md[cursor..end]);
-            out.push_str(suffix);
-            cursor = end;
+            edits.insert(end, *suffix);
         }
+    }
+    let mut out = String::new();
+    let mut cursor = 0;
+    for (end, suffix) in edits {
+        out.push_str(&md[cursor..end]);
+        out.push_str(suffix);
+        cursor = end;
     }
     out.push_str(&md[cursor..]);
     out

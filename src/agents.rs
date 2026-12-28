@@ -25,7 +25,7 @@ fn render_summary(store: &Store, reg: &Registry, in_agent_file: bool) -> String 
         .published()
         .filter(|s| s.priority == crate::registry::Priority::Mandatory)
         .map(|s| {
-            let mut entry = format!("- {}", s.short_path(store));
+            let mut entry = format!("- {}", s.link(store, Some(reg)).short);
             if let Some(desc) = s
                 .description(store)
                 .map(|d| inline(&d))
@@ -44,7 +44,7 @@ fn render_summary(store: &Store, reg: &Registry, in_agent_file: bool) -> String 
             .replace(']', "\\]");
         let mut line = format!(
             "- [{name}]({})  \n  {}",
-            v.node.uri(),
+            v.node.link(store, Some(reg)).uri,
             inline(&v.description)
         );
         let groups = v
@@ -54,7 +54,7 @@ fn render_summary(store: &Store, reg: &Registry, in_agent_file: bool) -> String 
                 let aliases = group
                     .iter()
                     .map(|s| {
-                        let path = s.short_path(store);
+                        let path = s.link(store, Some(reg)).short;
                         let names = reg.child_names(s);
                         if names.is_empty() {
                             path
