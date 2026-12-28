@@ -7,7 +7,6 @@ use crate::{
     registry::{Skill, valid_path},
     store::Store,
 };
-use pulldown_cmark::{Event, Parser, Tag};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -58,48 +57,13 @@ fn resolve(base: &str, target: &str) -> Option<String> {
 fn links(
     file: &str,
     md: &str,
-    optional: bool,
     mut omit: impl FnMut(&str) -> io::Result<bool>,
 ) -> io::Result<BTreeMap<String, String>> {
     let mut found = BTreeMap::new();
-    let mut skip = false;
-    for event in Parser::new(md) {
-        match &event {
-            Event::End(pulldown_cmark::TagEnd::Link | pulldown_cmark::TagEnd::CodeBlock) => {
-                skip = false;
-                continue;
-            }
-            _ if skip => continue,
-            Event::Start(Tag::CodeBlock(_)) => {
-                skip = true;
-                continue;
-            }
-            Event::Start(Tag::Link { .. }) => skip = true,
-            _ => (),
-        }
-        let is_link = matches!(event, Event::Start(Tag::Link { .. }));
-        let dest = match event {
-            Event::Start(Tag::Link { dest_url, .. }) => dest_url.to_string(),
-            Event::Code(code)
-                if (optional || code.starts_with('@')) && !code.contains(char::is_whitespace) =>
-            {
-                code.trim_start_matches('@').to_string()
-            }
-            Event::Text(t) if t.starts_with('@') => t
-                .split_whitespace()
-                .next()
-                .unwrap()
-                .trim_start_matches('@')
-                .trim_end_matches(['.', ','])
-                .to_string(),
-            _ => continue,
-        };
-        let path = match markdown::target(file, &dest) {
-            // Inline code may describe a path template or a generated output.
-            Err(_) if optional => continue,
-            result => result?,
-        };
-        if let Some(path) = path {
+    for reference in markdown::references(md) {
+        let is_link = md[reference.range].starts_with('[');
+        let dest = reference.link;
+        if let Some(path) = markdown::target(file, &dest)? {
             if is_link && omit(&path)? {
                 continue;
             }
@@ -181,12 +145,7 @@ fn snapshot(root: &Path, skills: &[&Skill], required: &[String]) -> io::Result<S
             );
             Ok(true)
         };
-        todo.extend(links(&file, &md, false, omit)?.into_values());
-        todo.extend(
-            links(&file, &md, true, |_| Ok(false))?
-                .into_values()
-                .filter(|p| root.join(p).is_file()),
-        );
+        todo.extend(links(&file, &md, omit)?.into_values());
         out.files.insert(file, md);
     }
     Ok(out)
@@ -344,11 +303,9 @@ fn local_dependencies(store: &Store, skills: &[Skill]) -> io::Result<Vec<String>
             .ok_or_else(|| io::Error::other(format!("Missing local source: {}", skill.id)))?;
         let local = snapshot(&root, &[skill], &[])?;
         for md in local.files.values() {
-            for event in Parser::new(md) {
-                if let Event::Start(Tag::Link { dest_url, .. }) = event
-                    && dest_url.starts_with("skill://skillhub/")
-                {
-                    required.insert(dest_url.to_string());
+            for reference in markdown::references(md) {
+                if reference.link.starts_with("skill://skillhub/") {
+                    required.insert(reference.link);
                 }
             }
         }
@@ -536,15 +493,24 @@ mod tests {
     #[test]
     fn inline_output_examples_are_not_dependencies() {
         let examples = r#"`.../addforce.md` and `<output>\review.md`"#;
-        for optional in [false, true] {
-            assert!(
-                links("SKILL.md", examples, optional, |_| Ok(false))
-                    .unwrap()
-                    .is_empty()
-            );
-        }
+        let examples = format!("{examples} and `real.md` and real.md");
+        assert!(
+            links("SKILL.md", &examples, |_| Ok(false))
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            markdown::render("demo", "SKILL.md", "SKILL.md", &examples, false, |_| true),
+            examples
+        );
+        assert_eq!(
+            links("SKILL.md", "[Real](real.md) and `@guide.md`", |_| Ok(false))
+                .unwrap()
+                .len(),
+            2
+        );
         for explicit in ["[Bad](../bad.md)", "`@../bad.md`"] {
-            assert!(links("SKILL.md", explicit, false, |_| Ok(false)).is_err());
+            assert!(links("SKILL.md", explicit, |_| Ok(false)).is_err());
         }
     }
     #[test]

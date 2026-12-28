@@ -46,16 +46,16 @@ fn uri(alias: &str, entry: &str, dest: &str) -> String {
 }
 
 // Splice only parser-identified links. Preserve source formatting and fenced examples.
-pub(super) fn render(
-    alias: &str,
-    entry: &str,
-    file: &str,
-    md: &str,
-    filter_missing: bool,
-    exists: impl Fn(&str) -> bool,
-) -> String {
-    let mut out = String::new();
-    let mut cursor = 0;
+pub(super) struct Reference<'a> {
+    pub range: std::ops::Range<usize>,
+    pub link: String,
+    label: &'a str,
+    title: String,
+    tail: &'a str,
+}
+
+pub(super) fn references(md: &str) -> Vec<Reference<'_>> {
+    let mut refs = Vec::new();
     let mut events = Parser::new(md).into_offset_iter();
     let mut fenced = false;
     while let Some((event, range)) = events.next() {
@@ -94,7 +94,7 @@ pub(super) fn render(
                     "",
                 )
             }
-            Event::Code(code) if !code.contains(char::is_whitespace) => (
+            Event::Code(code) if code.starts_with('@') && !code.contains(char::is_whitespace) => (
                 code.trim_start_matches('@').to_string(),
                 raw,
                 String::new(),
@@ -115,6 +115,36 @@ pub(super) fn render(
             }
             _ => continue,
         };
+        refs.push(Reference {
+            range,
+            link,
+            label,
+            title,
+            tail,
+        });
+    }
+    refs
+}
+
+pub(super) fn render(
+    alias: &str,
+    entry: &str,
+    file: &str,
+    md: &str,
+    filter_missing: bool,
+    exists: impl Fn(&str) -> bool,
+) -> String {
+    let mut out = String::new();
+    let mut cursor = 0;
+    for Reference {
+        range,
+        link,
+        label,
+        title,
+        tail,
+    } in references(md)
+    {
+        let raw = &md[range.clone()];
         let Ok(Some(dest)) = target(file, &link) else {
             continue;
         };
