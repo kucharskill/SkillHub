@@ -51,6 +51,7 @@ pub(super) fn render(
     entry: &str,
     file: &str,
     md: &str,
+    filter_missing: bool,
     exists: impl Fn(&str) -> bool,
 ) -> String {
     let mut out = String::new();
@@ -117,7 +118,15 @@ pub(super) fn render(
         let Ok(Some(dest)) = target(file, &link) else {
             continue;
         };
-        if !exists(&dest) || (raw.starts_with('`') && dest == file) {
+        if !exists(&dest) {
+            if filter_missing && raw.starts_with('[') {
+                out.push_str(&md[cursor..range.start]);
+                out.push_str(label);
+                cursor = range.end;
+            }
+            continue;
+        }
+        if raw.starts_with('`') && dest == file {
             continue;
         }
         let suffix = link.find(['?', '#']).map(|i| &link[i..]).unwrap_or("");

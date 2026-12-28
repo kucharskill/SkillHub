@@ -84,9 +84,24 @@ pub(super) fn publish(dest: &Path, source: &Path, skills: &[&Skill]) -> io::Resu
     if fingerprint != digest(stage.path(), None)? {
         return Err(io::Error::other("Incomplete source copy"));
     }
-    let mut next = snapshot(stage.path(), skills)?;
+    let previous = read_json::<Snapshot>(dest).ok();
+    let prior_root = previous.as_ref().and_then(|old| folder(dest, old));
+    let mut next = snapshot(stage.path(), skills, |target| {
+        if let Some(old) = &prior_root {
+            if previous
+                .as_ref()
+                .is_some_and(|s| s.templates.contains(target))
+            {
+                return old.join(target).with_extension("blade.php").try_exists();
+            }
+            return old.join(target).try_exists();
+        }
+        Ok(previous
+            .as_ref()
+            .is_some_and(|s| s.files.contains_key(target)))
+    })?;
     next.files.clear();
-    if let Ok(old) = read_json::<Snapshot>(dest)
+    if let Some(old) = previous
         && old.entries == next.entries
         && old.digest == fingerprint
         && let Some(root) = folder(dest, &old)

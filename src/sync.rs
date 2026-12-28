@@ -55,7 +55,12 @@ fn resolve(base: &str, target: &str) -> Option<String> {
     let file = parts.join("/");
     valid_path(&file).then_some(file)
 }
-fn links(file: &str, md: &str, optional: bool) -> io::Result<BTreeMap<String, String>> {
+fn links(
+    file: &str,
+    md: &str,
+    optional: bool,
+    mut omit: impl FnMut(&str) -> io::Result<bool>,
+) -> io::Result<BTreeMap<String, String>> {
     let mut found = BTreeMap::new();
     let mut skip = false;
     for event in Parser::new(md) {
@@ -72,6 +77,7 @@ fn links(file: &str, md: &str, optional: bool) -> io::Result<BTreeMap<String, St
             Event::Start(Tag::Link { .. }) => skip = true,
             _ => (),
         }
+        let is_link = matches!(event, Event::Start(Tag::Link { .. }));
         let dest = match event {
             Event::Start(Tag::Link { dest_url, .. }) => dest_url.to_string(),
             Event::Code(code)
@@ -89,12 +95,19 @@ fn links(file: &str, md: &str, optional: bool) -> io::Result<BTreeMap<String, St
             _ => continue,
         };
         if let Some(path) = markdown::target(file, &dest)? {
+            if is_link && omit(&path)? {
+                continue;
+            }
             found.insert(dest, path);
         }
     }
     Ok(found)
 }
-fn snapshot(root: &Path, skills: &[&Skill]) -> io::Result<Snapshot> {
+fn snapshot(
+    root: &Path,
+    skills: &[&Skill],
+    previous: impl Fn(&str) -> io::Result<bool>,
+) -> io::Result<Snapshot> {
     let root = root.canonicalize()?;
     let mut out = Snapshot::default();
     let mut todo = vec![];
@@ -138,9 +151,28 @@ fn snapshot(root: &Path, skills: &[&Skill]) -> io::Result<Snapshot> {
         if template {
             md.insert_str(0,"> Laravel Boost Blade template (unrendered). Check version conditions before use.\n\n");
         }
-        todo.extend(links(&file, &md, false)?.into_values());
+        let omit = |target: &str| -> io::Result<bool> {
+            if skills[0].source.starts_with("./") || root.join(target).try_exists()? {
+                return Ok(false);
+            }
+            let blade = skills[0].source.split('@').next() == Some("composer:laravel/boost")
+                && target.contains("/rules/");
+            if blade && root.join(target).with_extension("blade.php").try_exists()? {
+                return Ok(false);
+            }
+            if previous(target)? {
+                return Err(io::Error::other(format!(
+                    "Previously available reference missing: {file} -> {target}"
+                )));
+            }
+            crate::diagnostics::record(
+                json!({"event":"reference.missing","file":file,"target":target}),
+            );
+            Ok(true)
+        };
+        todo.extend(links(&file, &md, false, omit)?.into_values());
         todo.extend(
-            links(&file, &md, true)?
+            links(&file, &md, true, |_| Ok(false))?
                 .into_values()
                 .filter(|p| root.join(p).is_file()),
         );
@@ -227,7 +259,7 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
             }
             return present(
                 md,
-                markdown::render(&s.id, entry, &file, md, |dest| {
+                markdown::render(&s.id, entry, &file, md, true, |dest| {
                     snap.files.contains_key(dest)
                 }),
                 String::new(),
@@ -268,7 +300,14 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
     if matches!(mode, Mode::Source) {
         return Some(md);
     }
-    let rendered = markdown::render(&s.id, entry, &file, &md, |dest| checked(dest).is_some());
+    let rendered = markdown::render(
+        &s.id,
+        entry,
+        &file,
+        &md,
+        !s.source.starts_with("./"),
+        |dest| checked(dest).is_some(),
+    );
     if matches!(mode, Mode::Rendered) {
         return Some(rendered);
     }
@@ -301,7 +340,7 @@ fn sync_source(
                 .root(store)
                 .ok_or_else(|| io::Error::other("Missing local source"))?
                 .0;
-            snapshot(&root, &[s])?;
+            snapshot(&root, &[s], |_| Ok(false))?;
         }
         return Ok("local");
     }
@@ -441,7 +480,7 @@ mod tests {
         let second = active();
         assert_ne!(first, second);
         assert_eq!(fs::read_to_string(first.join(script)).unwrap(), "v1");
-        fs::write(root.join("forms/SKILL.md"), "[broken](missing.md)").unwrap();
+        fs::remove_file(root.join("forms/SKILL.md")).unwrap();
         assert!(publish().is_err());
         assert_eq!(active(), second);
         incoming.close().unwrap();
@@ -460,6 +499,44 @@ mod tests {
         );
     }
     #[test]
+    fn external_links_are_relative_and_regressions_preserve_the_old_package() {
+        fs::create_dir_all(".tmp").unwrap();
+        let temp = tempfile::tempdir_in(".tmp").unwrap();
+        let root = temp.path().join("repo");
+        let store = Store {
+            base: temp.path().into(),
+            data: temp.path().join("data"),
+        };
+        let skill: Skill = serde_json::from_value(
+            json!({"source":"npm:fixture","id":"demo","entry":"sub/main.md","category":"demo"}),
+        )
+        .unwrap();
+        let dest = published(&store, &skill.source);
+        fs::create_dir_all(root.join("sub")).unwrap();
+        let source = "[Related](other.md) [Guide](guide.md) [Web](https://example.org/a.md)\n\n~~~\n[Example](missing.md)\n~~~";
+        fs::write(root.join("sub/main.md"), source).unwrap();
+        fs::write(root.join("other.md"), "Wrong directory").unwrap();
+        fs::write(root.join("sub/guide.md"), "Available").unwrap();
+        let publish = || publication::publish(&dest, &root, &[&skill]);
+        publish().unwrap();
+        let rendered = document(&store, &skill, "SKILL.md").unwrap();
+        assert_eq!(
+            rendered,
+            source
+                .replace("[Related](other.md)", "Related")
+                .replace("(guide.md)", "(skill://skillhub/demo/guide.md)")
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("sub/main.md")).unwrap(),
+            source
+        );
+        fs::remove_file(root.join("sub/guide.md")).unwrap();
+        assert!(publish().is_err());
+        assert_eq!(document(&store, &skill, "guide.md").unwrap(), "Available");
+        fs::remove_file(root.join("sub/main.md")).unwrap();
+        assert!(publish().is_err());
+    }
+    #[test]
     fn verify_before_publishing_and_preserve_previous_snapshot() {
         fs::create_dir_all(".tmp").unwrap();
         let temp = tempfile::tempdir_in(".tmp").unwrap();
@@ -475,7 +552,11 @@ mod tests {
         fs::write(root.join("sub/next.md"), "[Cycle](main.md)").unwrap();
         let dest = published(&store, &skill.source);
         fs::create_dir_all(dest.parent().unwrap()).unwrap();
-        let publish = || write_json(&dest, &snapshot(root, &[&skill])?);
+        let publish = || {
+            let old = read_json::<Snapshot>(&dest).unwrap_or_default();
+            let snap = snapshot(root, &[&skill], |p| Ok(old.files.contains_key(p)))?;
+            write_json(&dest, &snap)
+        };
         publish().unwrap();
         let md = document(&store, &skill, "SKILL.md").unwrap();
         assert_eq!(
