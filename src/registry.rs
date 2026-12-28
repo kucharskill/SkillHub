@@ -44,6 +44,13 @@ pub enum Priority {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum Prepend {
+    Text(String),
+    File { file: String },
+}
+
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Skill {
     /// Unique alias in skill://skillhub/<id>/SKILL.md.
@@ -56,6 +63,8 @@ pub struct Skill {
     pub route: Option<String>,
     pub tool: Option<bool>,
     pub markdown: Option<String>,
+    /// Markdown placed after frontmatter on every guide read, or a file under ./skills/.
+    pub prepend: Option<Prepend>,
     /// Git URL, npm:package, composer:vendor/package or local ./skills/<directory>.
     #[serde(default)]
     pub source: String,
@@ -148,6 +157,7 @@ impl Registry {
                     || (!s.is_category() && s.children.is_empty() && text(&s.markdown).is_none())))
                 || (!s.source.is_empty() && (s.source.trim().is_empty() || s.markdown.is_some()))
                 || s.entry.iter().chain(&s.fallback).any(|p| !valid_path(p))
+                || matches!(&s.prepend, Some(Prepend::File { file }) if !file.strip_prefix("./skills/").is_some_and(valid_path))
             {
                 return Err(format!("Invalid source or Markdown path for {}", s.id));
             }
@@ -338,6 +348,20 @@ pub struct EntryLink {
 }
 
 impl Skill {
+    pub fn prepend_text(&self, store: &Store) -> std::io::Result<String> {
+        match &self.prepend {
+            None => Ok(String::new()),
+            Some(Prepend::Text(text)) => Ok(text.clone()),
+            Some(Prepend::File { file }) => {
+                let path = store.base.join(file).canonicalize()?;
+                if !path.starts_with(store.base.canonicalize()?.join("skills")) || !path.is_file() {
+                    return Err(std::io::Error::other("Expected a file under ./skills/"));
+                }
+                std::fs::read_to_string(path)
+            }
+        }
+    }
+
     pub fn is_category(&self) -> bool {
         self.kind == Kind::Category
     }

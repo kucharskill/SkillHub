@@ -220,7 +220,10 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
         for category in &chain[..index] {
             let guide = load_direct(store, category, "SKILL.md", Mode::Rendered)?;
             let guide = sections::link_descendants(guide, &reg.descendants(category));
-            intro.push_str(&sections::suggest(store, reg, &guide));
+            intro.push_str(&sections::insert_prefix(
+                sections::suggest(store, reg, &guide),
+                &prefix(store, reg, category)?,
+            ));
             intro.push_str("\n\n");
         }
         intro.push_str(&format!(
@@ -233,6 +236,19 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
         return Some(intro);
     }
     None
+}
+
+// Keep the prefix outside the indexed Markdown to keep source offsets and heading IDs stable.
+fn prefix(store: &Store, reg: &crate::registry::Registry, s: &Skill) -> Option<String> {
+    let text = s.prepend_text(store).ok()?;
+    let text = text
+        .trim_start_matches('\u{feff}')
+        .trim_matches(['\r', '\n']);
+    if text.trim().is_empty() {
+        return Some(String::new());
+    }
+    let linked = sections::link_descendants(text.to_owned(), &reg.descendants(s));
+    Some(sections::suggest(store, reg, &linked))
 }
 
 fn load_direct(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option<String> {
@@ -272,7 +288,13 @@ fn load_direct(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option<S
         };
         let alias = sections::legacy_fragment(md, fragment, &related);
         let fragment = alias.as_deref().unwrap_or(fragment);
+        let prefix = if entry && !preview {
+            prefix(store, reg, s)?
+        } else {
+            String::new()
+        };
         let body = sections::select(
+            &prefix,
             &uri,
             fragment,
             rendered,
@@ -287,6 +309,7 @@ fn load_direct(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option<S
         if preview {
             return Some(body);
         }
+
         use crate::registry::READ_URI;
         // A TOC or section may omit the related list even if the full guide has one.
         let mut output = location;
@@ -407,8 +430,11 @@ fn local_dependencies(store: &Store, skills: &[Skill]) -> io::Result<Vec<String>
             }
         }
     };
-    for md in skills.iter().filter_map(|s| s.markdown.as_deref()) {
-        collect(md);
+    for skill in skills {
+        if let Some(md) = &skill.markdown {
+            collect(md);
+        }
+        collect(&skill.prepend_text(store)?);
     }
     for skill in skills.iter().filter(|s| s.source.starts_with("./")) {
         let (root, _) = skill

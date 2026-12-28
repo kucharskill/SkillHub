@@ -374,7 +374,22 @@ pub(super) fn legacy_fragment(md: &str, fragment: &str, related: &str) -> Option
     list.into_iter().find(|h| h.start == start).map(|h| h.slug)
 }
 
+pub(super) fn insert_prefix(body: String, prefix: &str) -> String {
+    if prefix.is_empty() {
+        return body;
+    }
+    let offset = frontmatter(&body).map_or(0, |(_, end)| end);
+    let (yaml, rest) = body.split_at(offset);
+    let separator = if yaml.is_empty() { "" } else { "\n\n" };
+    format!(
+        "{}{separator}{prefix}\n\n{}",
+        yaml.trim_end(),
+        rest.trim_start_matches(['\r', '\n'])
+    )
+}
+
 pub(super) fn select(
+    prefix: &str,
     uri: &str,
     fragment: &str,
     md: String,
@@ -382,7 +397,14 @@ pub(super) fn select(
     configured: Option<&str>,
     related: &str,
 ) -> Option<String> {
-    let (header, offset) = document_header(&md, mandatory, configured);
+    let (mut header, mut offset) = document_header(&md, mandatory, configured);
+    if !prefix.is_empty() {
+        if header.is_empty() && (fragment.is_empty() || fragment == "toc") {
+            offset = frontmatter(&md).map_or(0, |(_, end)| end);
+            header.push_str(&md[..offset]);
+        }
+        header = insert_prefix(header, prefix);
+    }
     if fragment.is_empty() {
         return Some(if !header.is_empty() {
             format!("{header}{}", &md[offset..])
@@ -524,7 +546,7 @@ $helper
     #[test]
     fn mandatory_yaml() {
         let md = "\u{feff}---\r\nname: original\r\ndescription: >-\r\n  Keep exceptions.\r\npriority: low\r\n---\r\n# Intro\nBody";
-        let full = select("u", "", md.into(), Some("demo"), None, "").unwrap();
+        let full = select("", "u", "", md.into(), Some("demo"), None, "").unwrap();
         assert!(
             full.contains("priority: mandatory")
                 && full.contains("Keep exceptions.")
@@ -533,21 +555,21 @@ $helper
             "{full}"
         );
         assert!(full.ends_with("# Intro\nBody"));
-        let section = select("u", "intro", md.into(), Some("demo"), None, "").unwrap();
+        let section = select("", "u", "intro", md.into(), Some("demo"), None, "").unwrap();
         assert!(section.contains("[Intro](u#intro) **(current)**"));
     }
 
     #[test]
     fn headings_and_fragments() {
         let md = "---\nname: sample\n---\nIntro\n# TOC\n## A *B*\n### Child\nbody\n## A B\n## A B-1\n## Łódź\n~~~\n# example\n~~~";
-        let toc = select("u", "toc", md.into(), None, None, "").unwrap();
+        let toc = select("", "u", "toc", md.into(), None, None, "").unwrap();
         assert!(toc.contains("Intro") && !toc.contains("example"));
         for slug in ["toc-1", "a-b", "a-b-1", "a-b-1-1", "łódź"] {
             assert!(toc.contains(&format!("(u#{slug})")));
-            assert!(select("u", slug, md.into(), None, None, "").is_some());
+            assert!(select("", "u", slug, md.into(), None, None, "").is_some());
         }
         assert_eq!(
-            select("u", "a-b", md.into(), None, None, "").unwrap(),
+            select("", "u", "a-b", md.into(), None, None, "").unwrap(),
             "## A *B*\n### Child\nbody\n"
         );
         assert!(!large(&"a".repeat(22000)));

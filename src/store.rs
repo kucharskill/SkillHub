@@ -134,13 +134,17 @@ impl Store {
         crate::migration::normalize(&mut raw)?;
         let next = Registry::parse(&raw)?;
         let result = if action == "delete" { &cfg } else { &next };
-        let uri = result
+        let skill = result
             .skills
             .iter()
             .find(|s| s.id == node_id)
-            .ok_or("Unknown skill")?
-            .link(self, (action != "delete").then_some(result))
-            .uri;
+            .ok_or("Unknown skill")?;
+        if action != "delete" {
+            skill
+                .prepend_text(self)
+                .map_err(|e| format!("Invalid prepend for {node_id}: {e}"))?;
+        }
+        let uri = skill.link(self, (action != "delete").then_some(result)).uri;
         let encoded = serde_json::to_vec_pretty(&raw).map_err(|e| e.to_string())?;
         save(&self.path(), &encoded, false).map_err(|e| e.to_string())?;
         Ok(uri)

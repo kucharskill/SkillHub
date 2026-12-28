@@ -58,6 +58,20 @@ Each entry in the `skills` array has a unique ID. Omit `type` for a regular skil
 
 Use `edit_skill` to replace a parent's `children` list or set an entry's priority to `mandatory`, `high`, `medium` (default) or `low`. Removing a skill from every category keeps it readable through its URI and parent guides. Use `get_skill` to inspect its settings. Before calling `delete_skill`, remove references from other guides. Deleting a category leaves its children registered. The category tools `add_category`, `edit_category` and `delete_category` operate on the same entries.
 
+### Add local guidance to a skill or category
+
+Set `prepend` to a Markdown string or point it to a UTF-8 Markdown file under `./skills/` beside `skill-hub.json`. For example, pass either of these changes to `edit_skill`.
+
+```json
+{"id":"writer","prepend":"Keep the original document and edit a copy."}
+```
+
+```json
+{"id":"writer","prepend":{"file":"./skills/writer/preferences.md"}}
+```
+
+The guidance appears after any YAML frontmatter in full guides, tables of contents, individual sections and native copies. It leaves the source files, section links, line numbers and catalog summary unchanged. Set `prepend` to `null` to remove it.
+
 ### Upgrading an existing catalog
 
 Back up `skill-hub.json` before upgrading. At startup Skill Hub converts the old `categories`, `category` and `hidden` settings into category entries with explicit children. Previously hidden entries remain unlisted. If a category shares a skill's ID, the category gets a `category-` prefix and keeps its original URI and tool name through `route`. Update scripts that edit visibility to change the category's `children` list. Reconnect clients that cache tool schemas. To downgrade, restore the previous executable and configuration together.

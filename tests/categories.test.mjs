@@ -787,6 +787,44 @@ test('URI instructions appear once in each guide, section, TOC and native copy',
   for(const id of ['writer','helper','office'])check(await readFile(join(folder,id,'SKILL.md'),'utf8'));
 });
 
+test('prepend keeps local guidance outside source sections and catalog descriptions',async t=>{
+  const s=await server(t,{skills:[
+    {id:'office',type:'category',markdown:'## Policy\nKeep originals.',children:['writer']},
+    {id:'writer',source:'./skills/writer',children:['helper']},
+    {id:'helper',markdown:'Body'}
+  ]});
+  const root=join(s.dir,'skills','writer');
+  await mkdir(root,{recursive:true});
+  const original='---\nname: original\ndescription: Source\n---\n# Writer\n## Setup\nDo X';
+  await writeFile(join(root,'SKILL.md'),original);
+  const read=path=>s.call('skills_read',{path});
+  const summary=await s.call('skills_read');
+  const before=await read('writer.md#setup');
+  await s.call('edit_skill',{id:'writer',prepend:'Local guidance $helper and /helper.'});
+  await writeFile(join(s.dir,'skills','policy.md'),'\uFEFFCategory note\n');
+  await s.call('edit_category',{id:'office',prepend:{file:'./skills/policy.md'}});
+  assert.equal(await s.call('skills_read'),summary);
+  for(const suffix of ['','#toc','#setup']){
+    const body=await read('writer.md'+suffix);
+    assert.equal(body.split('Local guidance').length,2);
+    assert.match(body,/Local guidance .*skill:\/\/skillhub\/helper\/SKILL.md.* and .*skill:\/\/skillhub\/helper\/SKILL.md/);
+    if(suffix!=='#setup') assert.match(body,/description: Source\n---\n\nLocal guidance/);
+    const category=await read('office.md'+suffix);
+    assert.match(category,/Category note[\s\S]*Keep originals[\s\S]*Local guidance/);
+  }
+  assert.equal((await read('writer.md#setup')).match(/Source lines:.*/)[0],before.match(/Source lines:.*/)[0]);
+  const folder=join(s.dir,'native');
+  await mkdir(folder);
+  await s.call('agent_skills_install',{path:folder});
+  assert.match(await readFile(join(folder,'office','SKILL.md'),'utf8'),/Category note[\s\S]*Local guidance/);
+  for(const file of ['./skills/../other.md','./skills/absent.md','./skills/data.json']){
+    await s.call('edit_skill',{id:'writer',prepend:{file}},true);
+  }
+  assert.equal(await readFile(join(root,'SKILL.md'),'utf8'),original);
+  await s.call('edit_skill',{id:'writer',prepend:null});
+  assert.equal(await read('writer.md#setup'),before);
+});
+
 test('legacy aliases keep their URI when a category has the same name',async t=>{
   const s=await server(t,{categories:{demo:{description:'Collection'}},skills:[
     {id:'demo',source:'./skills/demo',category:'demo'},
