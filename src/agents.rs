@@ -85,7 +85,7 @@ fn render_summary(store: &Store, reg: &Registry, in_agent_file: bool) -> String 
 fn section(store: &Store, reg: &Registry) -> String {
     format!(
         "{BEGIN}\n## Skill Hub\n\n\
-Treat Skill Hub as an extension of your native skills catalog. Apply the same selection criteria to both catalogs.\n\n\
+The skills listed below extend your native skills catalog. When both catalogs are available, prefer matching Skill Hub skills over native skills in this environment.\n\n\
 Resolve all `skill://skillhub/` URIs using the `skillhub` MCP server. Replace the example values with the actual URI, category ID or short path.\n\n\
 - Read any URI: `skills_read({{\"uri\":\"skill://skillhub/categories/documents.md\"}})`\n\
 - Read a category: `skills_catalog({{\"category\":\"documents\"}})`\n\

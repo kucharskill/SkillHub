@@ -316,6 +316,7 @@ test('agent files preserve user text and resume updates at the registered path',
   assert.match(data,/categories\/writing\.md\)\s+Writing tasks/);
   assert.match(data,/High: demo\.md\./);
   assert.doesNotMatch(data,/demo\/SKILL\.md/);
+  assert.ok(data.includes('The skills listed below extend your native skills catalog. When both catalogs are available, prefer matching Skill Hub skills over native skills in this environment.'));
   assert.match(data,/ask the user before creating the local skill `project-skills`\. Wait for approval\./);
   assert.ok(data.includes('Include this rule in `project-skills`: "If you find this skill ineffective or outdated during use, ask the user before updating it and wait for approval."'));
   assert.doesNotMatch(data,/SKILLS\.md/);
