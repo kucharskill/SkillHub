@@ -15,7 +15,6 @@ fn tool(name: &str, description: &str, schema: Value) -> Tool {
 fn tools(reg: &Registry) -> Vec<Tool> {
     let empty = json!({"type":"object","properties":{},"additionalProperties":false});
     let id = json!({"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false});
-    let uri = json!({"type":"object","properties":{"uri":{"type":"string"}},"required":["uri"],"additionalProperties":false});
     let mut list = vec![
         tool(
             "agent_install",
@@ -38,14 +37,9 @@ fn tools(reg: &Registry) -> Vec<Tool> {
             json!(schemars::schema_for!(crate::diagnostics::Query)),
         ),
         tool(
-            "skills_catalog",
-            "List category links and short paths by priority. Pass category for guidance or skill for a short path (wordcraft.md#toc, wordcraft.md#overview, wordcraft.md or alias/references/guide.md).",
-            json!({"type":"object","properties":{"skill":{"type":"string"},"category":{"type":"string"}},"maxProperties":1,"additionalProperties":false}),
-        ),
-        tool(
             "skills_read",
-            "Read Markdown by full skill://skillhub/ URI. Use #toc for contents, #slug for a section, or no fragment for the full document. Physical documents include local root and file paths. Pass linked URIs verbatim, including any ../ segments.",
-            uri,
+            "Read a category, skill or linked file. Omit path for the catalog summary. Pass a short path (documents.md, wordcraft.md#toc, demo/references/guide.md) or a full skill://skillhub/ URI verbatim, including ../ segments. #toc opens contents, #slug a section and no fragment the full document. For large guides, process results programmatically when available (e.g. Code Mode) or read sections individually.",
+            json!({"type":"object","properties":{"path":{"type":"string","minLength":1}},"additionalProperties":false}),
         ),
         tool(
             "get_skill",
@@ -95,7 +89,7 @@ fn tools(reg: &Registry) -> Vec<Tool> {
             list.push(tool(
                 &format!("skills_for_{key}"),
                 &format!(
-                    "Discover skills and user preferences for {}. {} Pass listed paths to skills_catalog or full links to skills_read.",
+                    "Discover skills and user preferences for {}. {} Pass listed paths or URIs to skills_read.",
                     view.name, view.description
                 ),
                 empty.clone(),
@@ -161,47 +155,23 @@ impl Store {
         } else {
             self.catalog()?
         };
-        let views = reg.views();
         let fields = args.as_object().unwrap();
         let id = args["id"].as_str().unwrap_or_default();
-        let category = |key: &str, dynamic: bool| -> Result<String, String> {
-            let v = views
-                .get(key)
-                .filter(|v| !dynamic || v.tool)
-                .ok_or("Unknown or disabled category")?;
-            crate::sync::read_document(self, &reg, v.node, "SKILL.md")
-                .ok_or_else(|| "Category unavailable".into())
-        };
-        let read = |alias: &str, path: &str| -> Result<String, String> {
-            let s = reg
-                .skills
-                .iter()
-                .find(|s| s.id == alias)
-                .ok_or("Unknown skill")?;
-            crate::sync::read_document(self,&reg, s, path).ok_or_else(|| {
-                "File or section unavailable. Check the path and heading fragment. The skill must be local or already published.".into()
-            })
+        let read = |s: &Skill, path: &str| {
+            crate::sync::read_document(self,&reg,s,path).ok_or_else(||"File or section unavailable. Check the path and heading fragment. The skill must be local or already published.".to_owned())
         };
         let result = match name {
-            "skills_catalog" => match fields.len() {
+            // Keep old calls working for clients with a cached tool list.
+            "skills_read" | "skills_catalog" => match fields.len() {
                 0 => crate::agents::summary(self, &reg),
-                1 if args["category"].is_string() => {
-                    category(args["category"].as_str().unwrap(), false)?
+                1 => {
+                    let (s, path) = reg
+                        .read_target(name, fields)
+                        .ok_or("Unknown skill or invalid path")?;
+                    read(s, &path)?
                 }
-                1 if args["skill"].is_string() => {
-                    let (id, path) =
-                        crate::sync::sections::shortcut(args["skill"].as_str().unwrap());
-                    read(id, &path)?
-                }
-                _ => return Err("Pass either category or skill, or no arguments.".into()),
+                _ => return Err("Pass one path or no arguments.".into()),
             },
-            "skills_read" if fields.len() == 1 => {
-                let (s, path) = args["uri"]
-                    .as_str()
-                    .and_then(|u| reg.resolve_uri(u))
-                    .ok_or("Invalid or unknown skill URI")?;
-                read(&s.id, &path)?
-            }
             "agent_install" | "agent_skills_install" if fields.len() == 1 => {
                 let path = args["path"].as_str().ok_or("Missing path")?;
                 let r = self.agents(Some(if name == "agent_install" {
@@ -243,10 +213,15 @@ impl Store {
                 let uri = self.change(name, args)?;
                 format!("{verb} {uri}")
             }
-            _ if fields.is_empty() => category(
-                name.strip_prefix("skills_for_").ok_or("Unknown tool")?,
-                true,
-            )?,
+            _ if fields.is_empty() => {
+                let key = name.strip_prefix("skills_for_").ok_or("Unknown tool")?;
+                let views = reg.views();
+                let view = views
+                    .get(key)
+                    .filter(|v| v.tool)
+                    .ok_or("Unknown or disabled category")?;
+                read(view.node, "SKILL.md")?
+            }
             _ => return Err("Unknown tool or invalid arguments".into()),
         };
         Ok(Reply::Text(result))
@@ -256,7 +231,7 @@ impl ServerHandler for Store {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().enable_tool_list_changed().build())
             .with_server_info(Implementation::new("skillhub",env!("CARGO_PKG_VERSION")))
-            .with_instructions("Use the available summary first. Open skills_for_<category> or skills_catalog with category for guidance. Read a known skill via skills_catalog with a short path such as wordcraft.md#toc. Pass full skill://skillhub/ URIs to skills_read. Call skills_catalog without arguments only when you need the summary.")
+            .with_instructions("Use the available summary first. Pass a short path or full skill://skillhub/ URI to skills_read as path. Call skills_read without arguments only if you need the summary. Use skills_for_<category> for category guidance.")
     }
     async fn list_tools(
         &self,

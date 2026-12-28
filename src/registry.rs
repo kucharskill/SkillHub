@@ -234,9 +234,29 @@ impl Registry {
             .iter()
             .find(|p| p.is_category() && p.children.contains(&s.id))
     }
+    pub fn read_target(
+        &self,
+        tool: &str,
+        args: &serde_json::Map<String, Value>,
+    ) -> Option<(&Skill, String)> {
+        let (key, value) = args.iter().next()?;
+        let input = value.as_str()?;
+        match (tool, key.as_str()) {
+            ("skills_read", "path") | ("skills_catalog", "skill") if !input.contains("://") => {
+                let (alias, path) = crate::sync::sections::shortcut(input);
+                Some((self.skills.iter().find(|s| s.id == alias)?, path))
+            }
+            ("skills_read", "path" | "uri") => self.resolve_uri(input),
+            ("skills_catalog", "category") => {
+                self.resolve_uri(&format!("skill://skillhub/categories/{input}.md"))
+            }
+            _ => None,
+        }
+    }
+
     pub fn resolve_uri(&self, uri: &str) -> Option<(&Skill, String)> {
         let (alias, path) = uri.strip_prefix("skill://skillhub/")?.split_once('/')?;
-        if alias == "categories" {
+        if alias == "categories" && !path.starts_with("SKILL.md") {
             let end = path.find(['#', '?']).unwrap_or(path.len());
             let key = path[..end].strip_suffix(".md")?;
             let s = self
@@ -321,11 +341,7 @@ impl Skill {
             .unwrap_or_else(|| format!("Skills for {}", self.key().replace('-', " ")))
     }
     pub fn uri(&self) -> String {
-        if self.is_category() {
-            format!("skill://skillhub/categories/{}.md", self.key())
-        } else {
-            format!("skill://skillhub/{}/SKILL.md", self.id)
-        }
+        format!("skill://skillhub/{}/SKILL.md", self.id)
     }
     pub(crate) fn root(&self, store: &Store) -> Option<(std::path::PathBuf, bool)> {
         if self.source.starts_with("./") {

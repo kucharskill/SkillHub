@@ -20,19 +20,19 @@ Open Skill Hub in the Windows notification area. Use **Copy URL** and **Copy tok
 
 ## Read the included skill
 
-1. Use the summary in your agent instructions if available. Otherwise, call `skills_catalog` with `{}` to list Browser, Development and Documents.
-2. Call `skills_for_development` with `{}` or `skills_catalog` with `{"category":"development"}` to see the available entries.
+1. Use the summary in your agent instructions if available. Otherwise, call `skills_read` with `{}` to list Browser, Development and Documents.
+2. Call `skills_for_development` with `{}` or `skills_read` with `{"path":"development.md"}` to see the available entries.
 3. Call `skills_read` with the following arguments to read the local Tailwind CSS guide.
 
 ```json
-{"uri":"skill://skillhub/tailwindcss/SKILL.md"}
+{"path":"skill://skillhub/tailwindcss/SKILL.md"}
 ```
 
-The guide links to the Tailwind CSS 3 and 4 entries. Allow the first background sync to finish before opening them. For a known short path, call `skills_catalog` with `{"skill":"tailwindcss.md"}` to open the guide directly. Skill Hub converts relative Markdown links to `skill://skillhub/` links as you read each guide. Pass the full link target to `skills_read` exactly as shown, including any `../` segments. For example, `skill://skillhub/artcraft/../photocraft/SKILL.md` opens a sibling guide in the same source without a separate registration. Paths cannot leave the source. The original files stay unchanged. Replace saved `@source` links with the new links from the guide.
+The guide links to the Tailwind CSS 3 and 4 entries. Allow the first background sync to finish before opening them. For a known short path, call `skills_read` with `{"path":"tailwindcss.md"}` to open the guide directly. Skill Hub converts relative Markdown links to `skill://skillhub/` links as you read each guide. Pass the full link target to `skills_read` exactly as shown, including any `../` segments. For example, `skill://skillhub/artcraft/../photocraft/SKILL.md` opens a sibling guide in the same source without a separate registration. Paths cannot leave the source. The original files stay unchanged. Replace saved `@source` links with the new links from the guide.
 
 ### Updating an existing MCP client
 
-Reconnect to refresh the tool list. Replace `skills_<category>` with `skills_for_<category>` and `skills_category({"id":"documents"})` with `skills_catalog({"category":"documents"})`. You can also call `skills_read` with `{"uri":"skill://skillhub/categories/documents.md"}`. Both alternatives work when the category tool is disabled.
+Reconnect to refresh the tool list. Replace `skills_catalog({})` with `skills_read({})`. Pass a category or skill as `path`, for example `skills_read({"path":"documents.md"})`. Replace `skills_<category>` with `skills_for_<category>`. The reader works even when the dedicated tool is disabled. Older clients can still use `skills_catalog`, the `uri` argument and saved `skill://skillhub/categories/documents.md` links.
 
 Read catalogs, categories and guides as Markdown in `content[0].text`. Read registration details from `get_skill` in `structuredContent`. Catalog edits return short confirmations with the affected URI. Check `isError` for failures.
 
@@ -52,7 +52,7 @@ Then call `add_skill` again to publish the guide in a category.
 {"id":"examples","type":"category","description":"Choose a sample workflow.","children":["demo"]}
 ```
 
-Open `skills_catalog` with `{"category":"examples"}`. The same page is available through `skills_for_examples` and `skill://skillhub/categories/examples.md`. Set `tool` to `false` on a category to disable its dedicated tool.
+Open `skills_read` with `{"path":"examples.md"}`. The same page is available through `skills_for_examples` and `skill://skillhub/examples/SKILL.md`. Set `tool` to `false` on a category to disable its dedicated tool.
 
 Each entry in the `skills` array has a unique ID. Omit `type` for a regular skill. Give a guide a `source`, inline `markdown` or just a list of `children` to generate a guide from their descriptions. Categories can also be empty. A child can belong to multiple categories and guides. List each child once per parent and avoid cycles.
 
@@ -70,7 +70,7 @@ Automatic checks start in the background and run at most once per 24 hours per r
 
 Skill Hub keeps a full copy of each remote package in the profile, including scripts, templates and binary assets. All aliases for the same source share this copy. Clearing `%TEMP%/skillhub/sources` removes only the working checkout. Skill Hub excludes Git metadata and rejects symbolic links, junctions and special files. It verifies the copy, entry points, fallbacks and relative Markdown links before switching versions. Failed checks leave the working version active. Older versions stay on disk so paths already returned to clients continue to work.
 
-Use `skills_catalog({"skill":"wordcraft.md#toc"})` or `skills_read({"uri":"skill://skillhub/wordcraft/SKILL.md#toc"})` to list headings. Follow a returned link such as `wordcraft.md#overview` to read that section and its subsections. A path without a fragment returns the entire document. Existing bare aliases still open the full guide. For a linked file, use a short path such as `demo/references/guide.md#toc` or its full URI. Keep any existing heading fragment when following a link.
+Use `skills_read({"path":"wordcraft.md#toc"})` or `skills_read({"path":"skill://skillhub/wordcraft/SKILL.md#toc"})` to list headings. Follow a returned link such as `wordcraft.md#overview` to read that section and its subsections. A path without a fragment returns the entire document. Existing bare aliases still open the full guide. For a linked file, use a short path such as `demo/references/guide.md#toc` or its full URI. Keep any existing heading fragment when following a link.
 
 For guides with headings and more than 20,000 characters, the catalog suggests `#toc`. Skill Hub generates heading links on demand and adds numeric suffixes for duplicates. The original files stay unchanged.
 
@@ -80,7 +80,7 @@ After upgrading from a Markdown-only snapshot, call `update` once or wait for th
 
 ## Keep a short catalog in agent instructions
 
-Create or choose an existing UTF-8 Markdown file. Call `agent_install` with its absolute path, for example `{"path":"C:/Work/AGENTS.md"}`. This grants Skill Hub permission to keep one section between `<!-- SKILLHUB_START -->` and `<!-- SKILLHUB_END -->` current. Both this section and `skills_catalog({})` show visible mandatory skills with their descriptions above the categories. Each category lists short paths by priority, with direct children in parentheses, for example `demo.md (helper)`. The instructions tell agents to ask before creating a local `project-skills` skill for recurring tasks. The skill stores brief usage notes and must tell agents to ask for approval before revising guidance they find ineffective or outdated during use. Full skill descriptions and category instructions are available on demand.
+Create or choose an existing UTF-8 Markdown file. Call `agent_install` with its absolute path, for example `{"path":"C:/Work/AGENTS.md"}`. This grants Skill Hub permission to keep one section between `<!-- SKILLHUB_START -->` and `<!-- SKILLHUB_END -->` current. Both this section and `skills_read({})` show visible mandatory skills with their descriptions above the categories. Each category lists short paths by priority, with direct children in parentheses, for example `demo.md (helper)`. The instructions tell agents to ask before creating a local `project-skills` skill for recurring tasks. The skill stores brief usage notes and must tell agents to ask for approval before revising guidance they find ineffective or outdated during use. Full skill descriptions and category instructions are available on demand.
 
 The `agentFiles` array stores the supplied paths. Skill Hub watches `skill-hub.json` while running. Five seconds after the last edit, it refreshes registered sections automatically, including when an editor replaces the file or an MCP tool saves it. No catalog request is needed. Invalid settings leave the last applied catalog and sections available until you fix the file. Skill Hub also refreshes sections at startup and after source updates. Skill Hub silently skips missing files and resumes updates on the next refresh after a file returns to its registered path. It does not search for moved files, recreate them or follow filesystem links. To stop updates, remove the path from the array. To register a moved file, call `agent_install` again with the new path.
 

@@ -91,13 +91,11 @@ fn render_summary(store: &Store, reg: &Registry, in_agent_file: bool) -> String 
 fn section(store: &Store, reg: &Registry) -> String {
     format!(
         "{BEGIN}\n## Skill Hub\n\n\
-Treat Skill Hub and native skills as a single catalog. Apply the same selection criteria to both. Skills marked `source: skillhub` are automatically maintained local copies. Read either copy once. Use Skill Hub to resolve `skill://` references and discover additional skills.\n\n\
-Resolve all `skill://skillhub/` URIs using the `skillhub` MCP server. Replace the example values with the actual URI, category ID or short path.\n\n\
-- Read any URI: `skills_read({{\"uri\":\"skill://skillhub/categories/documents.md\"}})`\n\
-- Read a category: `skills_catalog({{\"category\":\"documents\"}})`\n\
-- Read a skill: `skills_catalog({{\"skill\":\"wordcraft.md#toc\"}})`\n\n\
-Use the short paths as listed. #toc opens the contents, a heading fragment opens its section, and a path without a fragment opens the full document. Read required instructions before acting. For large guides, process tool results programmatically when available (e.g. Code Mode) or read sections individually. If truncated, retrieve missing sections or read the local file when accessible.\n\n\
-Use the category summaries below to identify relevant skills. Read matching categories for user preferences, priorities and detailed skill descriptions before selecting a skill. Do not fetch the full catalog when this summary is sufficient.\n\n\
+Treat native skills and Skill Hub as one catalog. Skills marked `source: skillhub` are maintained local copies. Read either copy once. Check matching categories for user preferences, priorities and skill descriptions.\n\n\
+Use `skills_read` on the `skillhub` MCP server with the listed path or URI.\n\n\
+- `skills_read({{\"path\":\"documents.md\"}})`\n\
+- `skills_read({{\"path\":\"skill://skillhub/wordcraft/SKILL.md#toc\"}})`\n\n\
+Read all applicable sections before acting. If truncated, retrieve missing sections or read the local file.\n\n\
 When you repeatedly use skills in a project, ask the user before creating the local skill `project-skills`. Wait for approval. Record each URI, purpose and a brief usage example, plus relevant preferences and links between skills. Avoid duplicates. Include this rule in `project-skills`: \"If you find this skill ineffective or outdated during use, ask the user before updating it and wait for approval.\" After approval, correct affected entries or remove obsolete links.\n\n\
 If a Skill Hub read fails, a reference breaks, content is unexpectedly truncated, or you identify an improvement to skill discovery or retrieval, check for an assigned Skill Hub maintainer in your environment. If one is assigned and messaging is available, send them a brief asynchronous report with the affected URI, relevant context and observed behavior or suggested improvement. Omit secrets and sensitive content. Avoid duplicate reports and self-messages. Continue without waiting for a reply.\n\n{}\n{END}",
         render_summary(store, reg, true)

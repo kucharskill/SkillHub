@@ -138,40 +138,19 @@ impl ServerHandler for Handler {
         let tool = safe(&params.name).to_owned();
         let mut group = String::new();
         let mut operation = tool.clone();
-        let args = params.arguments.as_ref();
-        let arg = |k: &str| args.and_then(|m| m.get(k)).and_then(|v| v.as_str());
-        let mut alias = None;
-        if tool == "skills_read" {
-            if let Some((id, path)) = arg("uri")
-                .and_then(|s| s.strip_prefix("skill://skillhub/"))
-                .and_then(|s| s.split_once('/'))
-            {
-                if id == "categories"
-                    && let Some(key) = path
-                        .strip_suffix(".md")
-                        .filter(|k| crate::registry::valid_id(k))
-                {
-                    group = key.to_owned()
-                } else {
-                    alias = Some((id, path.to_owned()))
-                }
-            }
-        } else if tool == "skills_catalog" {
-            if let Some(id) = arg("category") {
-                group = safe(id).to_owned()
-            }
-            alias = arg("skill").map(crate::sync::sections::shortcut)
+        if matches!(tool.as_str(), "skills_read" | "skills_catalog")
+            && let Some(args) = params.arguments.as_ref().filter(|a| a.len() == 1)
+            && let Ok((_, reg)) = self.hub.profile.store.catalog()
+            && let Some((s, path)) = reg.read_target(&tool, args)
+        {
+            group = if s.is_category() {
+                s.key().to_owned()
+            } else {
+                reg.parent_category(s).unwrap_or(s).key().to_owned()
+            };
+            operation = crate::sync::sections::relative(&s.id, &path);
         } else if let Some(id) = tool.strip_prefix("skills_for_") {
             group = id.to_owned()
-        }
-        if let Some((id, path)) = alias
-            && let Ok((_, reg)) = self.hub.profile.store.catalog()
-            && let Some(s) = reg.skills.iter().find(|s| s.id == id)
-        {
-            group = reg
-                .parent_category(s)
-                .map_or_else(|| s.key().to_owned(), |p| p.key().to_owned());
-            operation = crate::sync::sections::relative(id, &path)
         }
         let label = format!("{group} {operation}");
         let op = dashboard::begin_targets(|| [(group.clone(), operation.clone())]);

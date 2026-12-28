@@ -131,8 +131,8 @@ test('loopback authentication, port fallback, single instance and restored sessi
   assert.equal((await fetch(s.url,{headers:{...s.headers,origin:'https://example.org'}})).status,403);
   assert.ok(s.duplicate());
   assert.ok((await s.rpc('server/discover',{},modern)).supportedVersions.includes(modern));
-  assert.ok((await s.rpc('tools/list',{},modern)).tools.some(x=>x.name==='skills_catalog'));
-  const modernCatalog=await s.rpc('tools/call',{name:'skills_catalog',arguments:{}},modern);
+  assert.ok((await s.rpc('tools/list',{},modern)).tools.some(x=>x.name==='skills_read'));
+  const modernCatalog=await s.rpc('tools/call',{name:'skills_read',arguments:{}},modern);
   assert.equal(modernCatalog.structuredContent,undefined);
   assert.equal(modernCatalog.content[0].text,'No categories.');
   await s.call('add_category',{id:'demo'});
@@ -148,7 +148,7 @@ test('custom profile isolates publications and preserves a byte-exact settings b
   const file=join(s.profile,'published','skillhub','demo');
   await mkdir(file,{recursive:true});
   await writeFile(join(file,'SKILL.md'),'Custom profile');
-  assert.equal(physical(await s.call('skills_read',{uri:'skill://skillhub/demo/SKILL.md'}),file,join(file,'SKILL.md')),'Custom profile');
+  assert.equal(physical(await s.call('skills_read',{path:'skill://skillhub/demo/SKILL.md'}),file,join(file,'SKILL.md')),'Custom profile');
   assert.equal(await readFile(join(s.dir,'backup','skill-hub.json'),'utf8'),await readFile(s.config,'utf8'));
   assert.ok(!(await readdir(s.dir)).includes('data'));
 });
@@ -156,7 +156,7 @@ test('custom profile isolates publications and preserves a byte-exact settings b
 test('Windows tray startup serves MCP without stdin',{skip:process.platform!=='win32'},async t=>{
   const s=await server(t,{skills:[]},{gui:true});
   await delay(900);
-  assert.equal(await s.call('skills_catalog'),'No categories.');
+  assert.equal(await s.call('skills_read'),'No categories.');
 });
 test('standalone defaults, summary, full category and local URI',async t=>{
   const {call,dir,rpc,tools}=await server(t);
@@ -165,32 +165,39 @@ test('standalone defaults, summary, full category and local URI',async t=>{
   assert.equal(defaults.httpPort,31323);
   assert.equal(defaults.profileBackupDir,'');
   assert.equal(defaults.skills.length,12);
-  const summary=await call('skills_catalog');
-  assert.equal(summary.match(/categories\//g).length,3);
+  const summary=await call('skills_read');
+  assert.equal(summary.match(/\/SKILL\.md/g).length,3);
   assert.match(summary,/High: wordcraft\.md, pdfcraft\.md\. Low: artcraft\.md\./);
-  assert.doesNotMatch(summary,/SKILL\.md|tailwindcss-3|Choose a document workflow/);
+  assert.doesNotMatch(summary,/categories\/|tailwindcss-3|Choose a document workflow/);
   const list=await tools();
-  assert.ok(!list.some(t=>['skills_category','skills_documents'].includes(t.name)));
+  assert.ok(!list.some(t=>['skills_category','skills_catalog','skills_documents'].includes(t.name)));
   assert.match(list.find(t=>t.name==='skills_for_documents').description,/Discover skills and user preferences.*PDFs/);
+  assert.deepEqual(Object.keys(list.find(t=>t.name==='skills_read').inputSchema.properties),['path']);
   const docs=await call('skills_for_documents');
+  for(const path of ['documents.md','skill://skillhub/documents/SKILL.md'])
+    assert.equal(await call('skills_read',{path}),docs);
+  assert.equal(await call('skills_read',{uri:'skill://skillhub/categories/documents.md'}),docs);
+  assert.equal(await call('skills_catalog'),summary);
+  for(const args of [{path:''},{path:null},{other:'documents'},{path:'documents.md',uri:'documents'}])
+    await call('skills_read',args,true);
   assert.doesNotMatch(summary+docs,/Local (root|file):/);
   assert.match(docs,/Choose a document workflow/);
   assert.match(docs,/wordcraft\/SKILL.md\) \[High\] Edit Word/);
   assert.equal(await call('skills_catalog',{category:'documents'}),docs);
-  assert.equal(await call('skills_read',{uri:'skill://skillhub/categories/documents.md'}),docs);
+  assert.equal(await call('skills_read',{path:'skill://skillhub/categories/documents.md'}),docs);
   const dev=await call('skills_for_development');
   assert.match(dev,/Select the correct Tailwind/);
   assert.doesNotMatch(dev,/tailwindcss-3|pennant-development/);
   const md=await call('skills_catalog',{skill:'tailwindcss'});
   assert.match(md,/tailwindcss-3/);
-  assert.equal(md,await call('skills_read',{uri:'skill://skillhub/tailwindcss/SKILL.md'}));
+  assert.equal(md,await call('skills_read',{path:'skill://skillhub/tailwindcss/SKILL.md'}));
   assert.equal(JSON.parse(await call('get_skill',{id:'tailwindcss-4'})).hidden,undefined);
   const modernSkill=await rpc('tools/call',{name:'get_skill',arguments:{id:'tailwindcss-4'}},modern);
   assert.equal(modernSkill.structuredContent.hidden,undefined);
   assert.equal(modernSkill.content[0].text,'tailwindcss-4: read response.structuredContent for the settings.');
   for(const args of [{skill:'demo',category:'documents'},{category:'invalid'},{id:'documents'},{skill:null}])await call('skills_catalog',args,true);
   await call('skills_category',{id:'documents'},true);
-  await call('skills_read',{uri:'skill://skillhub/categories/documents'},true);
+  await call('skills_read',{path:'skill://skillhub/categories/documents'},true);
 });
 
 test('category edits and removal preserve addressable skills',async t=>{
@@ -205,14 +212,14 @@ test('category edits and removal preserve addressable skills',async t=>{
   assert.match(defaults,/# Office Tools\n\nSkills for office tools/);
   assert.match(defaults,/Upstream/);
   const category={id:skill.category};
-  const uri='skill://skillhub/categories/office-tools.md';
+  const uri='skill://skillhub/office-tools/SKILL.md';
   assert.equal(await call('edit_category',{...category,markdown:'Prefer demo.',tool:false}),'Updated '+uri);
   assert.ok(!(await tools()).some(x=>x.name==='skills_for_office-tools'));
   await call('skills_for_office-tools',{},true);
   const view=await call('skills_catalog',{category:skill.category});
   assert.match(view,/Prefer demo\./);
   assert.match(view,/Skills for office tools/);
-  assert.equal(await call('skills_read',{uri}),view);
+  assert.equal(await call('skills_read',{path:uri}),view);
   await call('edit_category',{...category,markdown:null,tool:null});
   assert.equal(await call('skills_for_office-tools'),defaults);
   const before=await readFile(config,'utf8');
@@ -224,16 +231,16 @@ test('category edits and removal preserve addressable skills',async t=>{
   assert.match(await call('skills_for_office-tools'),/In category/);
   await call('edit_category',{...category,children:[]});
   assert.doesNotMatch(await call('skills_for_office-tools'),/demo/);
-  const hidden=await call('skills_read',{uri:'skill://skillhub/demo/SKILL.md'});
+  const hidden=await call('skills_read',{path:'skill://skillhub/demo/SKILL.md'});
   assert.match(hidden,/Hello/);
   assert.equal(await call('skills_catalog',{skill:'demo'}),hidden);
-  await call('skills_read',{uri:'skill://skillhub/demo/../escape.md'},true);
+  await call('skills_read',{path:'skill://skillhub/demo/../escape.md'},true);
   assert.equal(await call('delete_skill',{id:'demo'}),'Removed skill://skillhub/demo/SKILL.md');
   await call('delete_category',category);
-  assert.equal(await call('skills_catalog'),'No categories.');
-  assert.equal(await call('add_category',{id:'documents'}),'Added skill://skillhub/categories/documents.md');
+  assert.equal(await call('skills_read'),'No categories.');
+  assert.equal(await call('add_category',{id:'documents'}),'Added skill://skillhub/documents/SKILL.md');
   assert.match(await call('skills_for_documents'),/Skills for documents/);
-  assert.equal(await call('delete_category',{id:'documents'}),'Removed skill://skillhub/categories/documents.md');
+  assert.equal(await call('delete_category',{id:'documents'}),'Removed skill://skillhub/documents/SKILL.md');
 });
 
 test('legacy YAML migration and manual changes are reflected on the next request',async t=>{
@@ -266,7 +273,7 @@ test('Markdown links stay inside the source across nested and unregistered sibli
   await writeFile(entry,source);
   await writeFile(join(pkg,'app','rules','first.md'),'[**Other**](../../other/two%20words.md#part "See this")');
   await writeFile(join(pkg,'other','two words.md'),'# Part\n[Back](../app/index.md)');
-  const read=path=>call('skills_read',{uri:'skill://skillhub/demo/'+path});
+  const read=path=>call('skills_read',{path:'skill://skillhub/demo/'+path});
   const rendered=await read('SKILL.md');
   const base=join(pkg,'app');
   assert.equal(physical(rendered,base,entry),source.replace('rules/first.md','skill://skillhub/demo/rules/first.md'));
@@ -275,7 +282,7 @@ test('Markdown links stay inside the source across nested and unregistered sibli
   assert.equal(await readFile(entry,'utf8'),source);
   await writeFile(join(pkg,'..','outside.md'),'Not part of this source');
   for(const path of ['../../outside.md','%2e%2e/%2e%2e/outside.md','@source/app/index.md']){
-    await call('skills_read',{uri:'skill://skillhub/demo/'+path},true);
+    await call('skills_read',{path:'skill://skillhub/demo/'+path},true);
   }
   assert.equal(await call('update',{skill:'demo'}),'Up to date.');
 });
@@ -291,18 +298,18 @@ test('agent instructions give executable examples without dynamic category tools
   await writeFile(path,'# Project\n');
   await call('agent_install',{path});
   const instructions=await readFile(path,'utf8');
-  assert.match(instructions,/Resolve all `skill:\/\/skillhub\/` URIs using the `skillhub` MCP server/);
+  assert.match(instructions,/Use `skills_read` on the `skillhub` MCP server/);
+  assert.doesNotMatch(instructions,/skills_catalog/);
   assert.doesNotMatch(instructions,/skills_for_/);
   assert.ok(!(await tools()).some(tool=>tool.name==='skills_for_documents'));
   const results=[];
   for(const [,name,args] of instructions.matchAll(/`(skills_read|skills_catalog)\((\{[^}]+\})\)`/g)){
     results.push(await call(name,JSON.parse(args)));
   }
-  assert.equal(results.length,3);
+  assert.equal(results.length,2);
   assert.match(results[0],/Document preferences/);
-  assert.equal(results[1],results[0]);
   const root=join(dir,'skills','demo');
-  assert.match(physical(results[2],root,join(root,'SKILL.md')),/wordcraft\/SKILL\.md#wordcraft-guide/);
+  assert.match(physical(results[1],root,join(root,'SKILL.md')),/wordcraft\/SKILL\.md#wordcraft-guide/);
 });
 
 test('agent files preserve user text and resume updates at the registered path',async t=>{
@@ -324,17 +331,17 @@ test('agent files preserve user text and resume updates at the registered path',
   const time=(await stat(path)).mtimeMs;
   assert.equal(await register(),'Already installed.');
   assert.equal((await stat(path)).mtimeMs,time);
-  assert.match(await read(),/categories\/writing\.md/);
+  assert.match(await read(),/writing\/SKILL\.md/);
   await s.call('edit_category',{id:'writing',description:'Writing tasks',tool:false,markdown:'long guide'});
   assert.doesNotMatch(await read(),/Writing tasks/);
   await eventually(async()=>assert.match(await read(),/Writing tasks/));
   const data=await read();
   assert.ok(data.startsWith(before)&&data.endsWith(after));
   assert.doesNotMatch(data,/(?<!\r)\n|hidden|private details|long guide/);
-  assert.match(data,/categories\/writing\.md\)\s+Writing tasks/);
+  assert.match(data,/writing\/SKILL\.md\)\s+Writing tasks/);
   assert.match(data,/High: demo\.md \(helper\)\./);
   assert.doesNotMatch(data,/demo\/SKILL\.md/);
-  assert.ok(data.includes('Treat Skill Hub and native skills as a single catalog. Apply the same selection criteria to both. Skills marked `source: skillhub` are automatically maintained local copies. Read either copy once. Use Skill Hub to resolve `skill://` references and discover additional skills.'));
+  assert.ok(data.includes('Treat native skills and Skill Hub as one catalog. Skills marked `source: skillhub` are maintained local copies. Read either copy once.'));
   assert.doesNotMatch(data,/prefer matching Skill Hub skills over native skills/i);
   assert.match(data,/ask the user before creating the local skill `project-skills`\. Wait for approval\./);
   assert.ok(data.includes('Include this rule in `project-skills`: "If you find this skill ineffective or outdated during use, ask the user before updating it and wait for approval."'));
@@ -438,9 +445,9 @@ test('short paths, contents and sections share one reader',async t=>{
   const md='[Relative](ref/guide.md)\n[Explicit](ref/guide.md#setup)\n[Hidden](skill://skillhub/hidden/SKILL.md)\n\n'+text;
   await writeFile(join(pkg,'start.md'),md);
   await writeFile(join(pkg,'ref','guide.md'),text);
-  const short=skill=>call('skills_catalog',{skill});
-  const full=path=>call('skills_read',{uri:'skill://skillhub/demo/'+path});
-  assert.match(await call('skills_catalog'),/High: demo\.md#toc\./);
+  const short=skill=>call('skills_read',{path:skill});
+  const full=path=>call('skills_read',{path:'skill://skillhub/demo/'+path});
+  assert.match(await call('skills_read'),/High: demo\.md#toc\./);
   assert.match(await call('skills_for_test'),/\[demo\.md#toc\]\(skill:\/\/skillhub\/demo\/SKILL\.md#toc\)/);
   const file=await short('demo.md');
   assert.equal(file,await short('demo'));
@@ -468,7 +475,7 @@ test('short paths, contents and sections share one reader',async t=>{
   assert.match(activity(),/BEGIN test demo\/ref\/guide\.md#toc/);
   assert.doesNotMatch(section,/Two/);
   assert.match(await short('hidden.md#setup-1'),/Two/);
-  for(const skill of ['demo.md#unknown','demo/../../escape.md','demo/%2e%2e/escape.md'])await call('skills_catalog',{skill},true);
+  for(const skill of ['demo.md#unknown','demo/../../escape.md','demo/%2e%2e/escape.md'])await call('skills_read',{path:skill},true);
   const last='## End\r\nŻółć [link](guide.md)';
   await writeFile(join(pkg,'ref','short.md'),'# First\r\n\r\n'+last);
   const nested=await short('demo/ref/short.md#end');
@@ -497,8 +504,8 @@ test('mandatory parents expose scope, contents and related skills without inheri
     await s.call('add_skill',{id,category:'demo',source:'./skills/'+id,priority:'high'});
   }
   await s.call('edit_skill',{id:'editor',priority:'mandatory',children:['helper']});
-  const read=skill=>s.call('skills_catalog',{skill});
-  const summary=await s.call('skills_catalog');
+  const read=skill=>s.call('skills_read',{path:skill});
+  const summary=await s.call('skills_read');
   assert.match(summary,/^### Mandatory skills\n\n[^\n]+\n\n- editor\.md#toc  \n  Edit prose except prompts\.\n\n### Available categories/);
   const agent=join(s.dir,'AGENTS.md');
   await writeFile(agent,'# Project\n');
@@ -512,7 +519,7 @@ test('mandatory parents expose scope, contents and related skills without inheri
   assert.ok(toc.includes('priority: mandatory')&&toc.includes('Edit prose except prompts.'));
   for(const slug of ['guide','first','last','related-skills']){
     const uri='skill://skillhub/editor/SKILL.md#'+slug;
-    const section=await s.call('skills_read',{uri});
+    const section=await s.call('skills_read',{path:uri});
     assert.equal(section,await read('editor.md#'+slug));
     assert.ok(section.includes('('+uri+') **(current)**')&&section.includes('description: MANDATORY'));
     for(const target of ['guide','first','last','related-skills'])
@@ -521,15 +528,15 @@ test('mandatory parents expose scope, contents and related skills without inheri
   }
   assert.equal(await readFile(join(s.dir,'skills/editor/SKILL.md'),'utf8'),original);
   await s.call('edit_skill',{id:'helper',priority:'mandatory',description:'Default',category_description:'Specific\n  scope'});
-  const both=await s.call('skills_catalog');
+  const both=await s.call('skills_read');
   const required=both.split('### Available categories')[0];
   assert.match(required,/- helper\.md  \n  Specific scope\n/);
   assert.match(required,/- editor\.md#toc  \n  Edit prose except prompts\./);
   assert.doesNotMatch(both,/Default/);
   await s.call('edit_category',{id:'demo',children:['helper']});
-  assert.doesNotMatch(await s.call('skills_catalog'),/editor\.md|Edit prose/);
+  assert.doesNotMatch(await s.call('skills_read'),/editor\.md|Edit prose/);
   await s.call('edit_category',{id:'demo',children:[]});
-  assert.doesNotMatch(await s.call('skills_catalog'),/Mandatory|MUST|Specific scope/);
+  assert.doesNotMatch(await s.call('skills_read'),/Mandatory|MUST|Specific scope/);
   await eventually(async()=>assert.doesNotMatch(await installed(),/Mandatory|MUST|Specific scope|editor\.md|Edit prose/));
   assert.match(await installed(),/### Available categories/);
 });
@@ -565,9 +572,9 @@ test('related skills follow priority, allow shared hidden children and preserve 
     await s.call('add_skill',{id,category:'demo',source:'./skills/'+id,hidden:id==='large',priority:id==='large'?'high':'medium',description:'Use '+id});
   }
   for(const id of ['parent','other'])await s.call('edit_skill',{id,children:['child','large']});
-  const read=skill=>s.call('skills_catalog',{skill});
+  const read=skill=>s.call('skills_read',{path:skill});
   const full=await read('parent.md');
-  assert.equal(full,await s.call('skills_read',{uri:'skill://skillhub/parent/SKILL.md'}));
+  assert.equal(full,await s.call('skills_read',{path:'skill://skillhub/parent/SKILL.md'}));
   const link='skill://skillhub/large/SKILL.md#toc';
   assert.ok(full.includes(link)&&full.indexOf(link)<full.indexOf('skill://skillhub/child/SKILL.md'));
   assert.ok(full.includes('Use child'));
@@ -616,7 +623,7 @@ test('watch config replacements, debounce writes and retain the valid catalog on
   await writeFile(s.config,'{"skills":false}');
   await delay(5500);
   assert.equal((await stat(path)).mtimeMs,stamp);
-  assert.match(await s.call('skills_catalog'),/Final description/);
+  assert.match(await s.call('skills_read'),/Final description/);
   await s.call('edit_category',{id:'demo',description:'Invalid edit'},true);
   assert.equal(await readFile(s.config,'utf8'),'{"skills":false}');
   await save('Recovered description');
@@ -649,8 +656,8 @@ test('one graph drives shared, virtual and nested entries across all readers',as
     {id:'second',type:'category',children:['first','leaf'],tool:false},
     {id:'orphan',markdown:'Private guide'}
   ]});
-  const read=skill=>s.call('skills_catalog',{skill});
-  const summary=await s.call('skills_catalog');
+  const read=skill=>s.call('skills_read',{path:skill});
+  const summary=await s.call('skills_read');
   assert.match(summary,/group\.md \(leaf\)/);
   assert.equal(summary.split('Leaf guide.').length,2);
   assert.doesNotMatch(summary,/orphan/);
@@ -661,11 +668,11 @@ test('one graph drives shared, virtual and nested entries across all readers',as
   assert.equal(await read('first.md#skills'),await read('first.md#related-skills'));
   assert.equal(await read('group.md#related-skills-available-through-skill-hub'),await read('group.md#related-skills'));
   assert.equal(first,await s.call('skills_for_first'));
-  assert.equal(first,await s.call('skills_read',{uri:'skill://skillhub/categories/first.md'}));
-  assert.match(await read('second.md'),/categories\/first\.md/);
+  assert.equal(first,await s.call('skills_read',{path:'skill://skillhub/categories/first.md'}));
+  assert.match(await read('second.md'),/first\/SKILL\.md/);
   await s.call('skills_for_second',{},true);
   assert.match(await read('group.md'),/Related skills[\s\S]*leaf\/SKILL.md/);
-  assert.match(await s.call('skills_read',{uri:'skill://skillhub/categories/first.md#notes'}),/Read this/);
+  assert.match(await s.call('skills_read',{path:'skill://skillhub/categories/first.md#notes'}),/Read this/);
   assert.match(await read('leaf.md#setup'),/Use this guide/);
   await s.call('edit_skill',{id:'group',children:['second']},true);
   await s.call('edit_category',{id:'first',children:['first']},true);
@@ -678,7 +685,7 @@ test('one graph drives shared, virtual and nested entries across all readers',as
   assert.ok(copy.endsWith(first.slice(first.indexOf('\n\n---\n\n')+7)));
   assert.doesNotMatch(copy,/Document size:/);
   assert.doesNotMatch(summary,/## Related skills|Document size:/);
-  assert.equal(await s.call('add_skill',{type:'category',id:'third',children:['leaf']}),'Added skill://skillhub/categories/third.md');
+  assert.equal(await s.call('add_skill',{type:'category',id:'third',children:['leaf']}),'Added skill://skillhub/third/SKILL.md');
   assert.match(await s.call('skills_for_third'),/Leaf guide/);
   await s.call('delete_category',{id:'third'});
   assert.equal(await read('first.md'),first);
@@ -694,35 +701,35 @@ test('legacy aliases keep their URI when a category has the same name',async t=>
   assert.ok(raw.skills.every(s=>!('category' in s)&&!('hidden' in s)));
   assert.deepEqual(raw.skills.find(s=>s.type==='category').children,['demo']);
   assert.match(await s.call('skills_for_demo'),/Collection[\s\S]*demo\/SKILL.md/);
-  assert.equal(await s.call('edit_category',{id:'demo',description:'Revised'}),'Updated skill://skillhub/categories/demo.md');
+  assert.equal(await s.call('edit_category',{id:'demo',description:'Revised'}),'Updated skill://skillhub/category-demo/SKILL.md');
   assert.match(await s.call('skills_catalog',{skill:'category-demo.md'}),/Revised/);
 });
 
 test('TOC hints measure generated children and resolve category routes without following cycles',async t=>{
-  const uri='skill://skillhub/categories/design.md';
+  const uri='skill://skillhub/category-design/SKILL.md';
   const s=await server(t,{skills:[
     {id:'leaf',description:'ż'.repeat(19950),markdown:'Short guide'},
     {id:'category-design',type:'category',route:'design',markdown:'## Notes\n[Back](skill://skillhub/ref/SKILL.md)',children:['leaf']},
     {id:'parent',children:['leaf'],description:'Parent'},
-    {id:'ref',markdown:'[Category]('+uri+') [Alias](skill://skillhub/category-design/SKILL.md) [Notes]('+uri+'#notes) [Guide](skill://skillhub/parent/SKILL.md) [A][guide] [B][guide]\n\n[guide]: '+uri+'\n'},
+    {id:'ref',markdown:'[Category]('+uri+') [Alias](skill://skillhub/categories/design.md) [Notes]('+uri+'#notes) [Guide](skill://skillhub/parent/SKILL.md) [A][guide] [B][guide]\n\n[guide]: '+uri+'\n'},
     {id:'other',type:'category',children:['category-design','parent','ref']}
   ]});
-  const summary=await s.call('skills_catalog');
+  const summary=await s.call('skills_read');
   assert.ok(summary.includes('('+uri+'#toc)'));
   assert.ok(summary.includes('category-design.md#toc'));
   assert.ok(summary.includes('parent.md#toc'));
-  const read=skill=>s.call('skills_catalog',{skill});
+  const read=skill=>s.call('skills_read',{path:skill});
   const md=await read('ref.md');
-  for(const target of [uri+'#toc',uri+'#notes','skill://skillhub/category-design/SKILL.md#toc','skill://skillhub/parent/SKILL.md#toc']){
+  for(const target of [uri+'#toc',uri+'#notes','skill://skillhub/categories/design.md#toc','skill://skillhub/parent/SKILL.md#toc']){
     assert.ok(md.includes('('+target+')'),target);
-    await s.call('skills_read',{uri:target});
+    await s.call('skills_read',{path:target});
   }
   assert.ok(md.includes('[guide]: '+uri+'#toc'));
   assert.doesNotMatch(md,/#notes#toc|#toc#toc/);
   const related=await s.call('skills_for_other');
   assert.ok(related.includes('[category-design.md#toc]('+uri+'#toc)'));
-  assert.ok((await s.call('skills_read',{uri})).includes('ż'.repeat(19950)));
-  assert.equal(await s.call('skills_read',{uri:uri+'#toc'}),await read('category-design.md#toc'));
+  assert.ok((await s.call('skills_read',{path:uri})).includes('ż'.repeat(19950)));
+  assert.equal(await s.call('skills_read',{path:uri+'#toc'}),await read('category-design.md#toc'));
   const agent=join(s.dir,'AGENTS.md');
   await writeFile(agent,'');
   await s.call('agent_install',{path:agent});
