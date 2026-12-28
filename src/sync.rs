@@ -180,6 +180,7 @@ pub fn copy_document(store: &Store, reg: &crate::registry::Registry, s: &Skill) 
     load_document(store, s, "SKILL.md", Mode::Copy(reg))
 }
 
+#[derive(Clone, Copy)]
 enum Mode<'a> {
     // Measure the guide including its child listings, without following outgoing links.
     Preview(&'a crate::registry::Registry),
@@ -200,6 +201,48 @@ fn locate(entry: &str, raw: &str) -> Option<String> {
 }
 
 fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option<String> {
+    let (Mode::Client(reg) | Mode::Copy(reg) | Mode::Preview(reg)) = mode else {
+        return load_direct(store, s, path, mode);
+    };
+    if !s.is_category() || path.split(['#', '?']).next()? != "SKILL.md" {
+        return load_direct(store, s, path, mode);
+    }
+    let chain = reg.content_chain(s);
+    // Resolve fragments against the guide first, then any category-specific headings.
+    for (index, target) in chain.iter().enumerate().rev() {
+        let Some(body) = load_direct(store, target, path, mode) else {
+            continue;
+        };
+        if index == 0 || matches!(mode, Mode::Preview(_)) {
+            return Some(body);
+        }
+        let mut intro = String::new();
+        for category in &chain[..index] {
+            let guide = load_direct(store, category, "SKILL.md", Mode::Rendered)?;
+            let guide = sections::link_descendants(guide, &reg.descendants(category));
+            intro.push_str(&sections::suggest(store, reg, &guide));
+            intro.push_str("\n\n");
+        }
+        intro.push_str(&format!(
+            "---\n\nSkill: {} [{}]  \nURI: {}\n\n",
+            target.id,
+            target.priority.label(),
+            target.uri()
+        ));
+        // Virtual guides already include their configured summary.
+        if !target.source.is_empty()
+            && let Some(text) = target.configured_description()
+        {
+            intro.push_str(text);
+            intro.push_str("\n\n");
+        }
+        intro.push_str(&body);
+        return Some(intro);
+    }
+    None
+}
+
+fn load_direct(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option<String> {
     let (request, fragment) = path.split_once('#').unwrap_or((path, ""));
     let raw = request.split('?').next()?;
     let present = |md: &str, rendered: String, location: String| {

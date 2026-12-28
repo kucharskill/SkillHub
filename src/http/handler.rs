@@ -148,9 +148,16 @@ impl ServerHandler for Handler {
             } else {
                 reg.parent_category(s).unwrap_or(s).key().to_owned()
             };
-            operation = crate::sync::sections::relative(&s.id, &path);
+            let target = reg.content_chain(s);
+            operation = crate::sync::sections::relative(&target.last().unwrap().id, &path);
         } else if let Some(id) = tool.strip_prefix("skills_for_") {
-            group = id.to_owned()
+            group = id.to_owned();
+            if let Ok((_, reg)) = self.hub.profile.store.catalog()
+                && let Some(s) = reg.skills.iter().find(|s| s.is_category() && s.key() == id)
+                && let [_, .., target] = reg.content_chain(s).as_slice()
+            {
+                operation = crate::sync::sections::relative(&target.id, "SKILL.md");
+            }
         }
         let label = format!("{group} {operation}");
         let op = dashboard::begin_targets(|| [(group.clone(), operation.clone())]);

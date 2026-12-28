@@ -214,6 +214,22 @@ impl Registry {
         children.sort_by_key(|s| s.priority);
         children
     }
+    // The registry validates the graph and removes hidden category assignments.
+    pub fn content_chain<'a>(&'a self, start: &'a Skill) -> Vec<&'a Skill> {
+        let mut chain = vec![start];
+        let mut node = start;
+        while node.is_category()
+            && let [id] = node.children.as_slice()
+        {
+            node = self
+                .skills
+                .iter()
+                .find(|s| s.id == *id)
+                .expect("validated child");
+            chain.push(node);
+        }
+        chain
+    }
     pub fn child_names(&self, parent: &Skill) -> String {
         self.children(parent)
             .into_iter()
@@ -339,7 +355,7 @@ impl Skill {
                 .join(" ")
         })
     }
-    fn configured_description(&self) -> Option<&str> {
+    pub(crate) fn configured_description(&self) -> Option<&str> {
         text(&self.category_description).or_else(|| text(&self.description))
     }
     pub fn summary(&self) -> String {

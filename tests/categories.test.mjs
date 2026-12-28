@@ -448,7 +448,10 @@ test('short paths, contents and sections share one reader',async t=>{
   const short=skill=>call('skills_read',{path:skill});
   const full=path=>call('skills_read',{path:'skill://skillhub/demo/'+path});
   assert.match(await call('skills_read'),/High: demo\.md#toc\./);
-  assert.match(await call('skills_for_test'),/\[demo\.md#toc\]\(skill:\/\/skillhub\/demo\/SKILL\.md#toc\)/);
+  const forwarded=await call('skills_for_test');
+  assert.match(activity(),/BEGIN test demo\.md\b/);
+  assert.ok(forwarded.endsWith(await short('demo.md')));
+  assert.ok((await short('test.md#toc')).endsWith(await short('demo.md#toc')));
   const file=await short('demo.md');
   assert.equal(file,await short('demo'));
   assert.equal(file,await full('SKILL.md'));
@@ -693,6 +696,33 @@ test('one graph drives shared, virtual and nested entries across all readers',as
   assert.equal(await read('first.md'),first);
 });
 
+test('one visible child supplies category content, sections and native copies',async t=>{
+  const s=await server(t,{skills:[
+    {id:'office',type:'category',description:'Office tasks.',markdown:'## Policy\nKeep originals.',children:['writer']},
+    {id:'writer',source:'./skills/writer',children:['helper']},
+    {id:'helper',markdown:'Hidden instructions.'}
+  ]});
+  const folder=join(s.dir,'native'), root=join(s.dir,'skills','writer');
+  await mkdir(folder);
+  await mkdir(root,{recursive:true});
+  await writeFile(join(root,'SKILL.md'),'# Writer guide\n## Setup\nUse [notes](notes.md).');
+  await writeFile(join(root,'notes.md'),'Read me');
+  const read=path=>s.call('skills_read',{path});
+  const full=await s.call('skills_for_office');
+  assert.equal(full,await read('office.md'));
+  assert.ok(full.endsWith(await read('writer.md')));
+  assert.match(full,/Keep originals\.[\s\S]*writer\/notes.md[\s\S]*helper\/SKILL.md/);
+  assert.doesNotMatch(full,/Hidden instructions/);
+  assert.ok((await read('office.md#setup')).endsWith(await read('writer.md#setup')));
+  assert.match(await read('office.md#policy'),/Keep originals/);
+  await s.call('agent_skills_install',{path:folder});
+  const copy=()=>readFile(join(folder,'office','SKILL.md'),'utf8');
+  assert.match(await copy(),/name: office[\s\S]*Office tasks[\s\S]*Keep originals[\s\S]*Local root:[\s\S]*Writer guide/);
+  await s.call('edit_category',{id:'office',children:['writer','helper']});
+  assert.doesNotMatch(await read('office.md'),/Writer guide/);
+  await eventually(async()=>assert.doesNotMatch(await copy(),/Writer guide/));
+});
+
 test('legacy aliases keep their URI when a category has the same name',async t=>{
   const s=await server(t,{categories:{demo:{description:'Collection'}},skills:[
     {id:'demo',source:'./skills/demo',category:'demo'},
@@ -711,7 +741,7 @@ test('TOC hints measure generated children and resolve category routes without f
   const uri='skill://skillhub/category-design/SKILL.md';
   const s=await server(t,{skills:[
     {id:'leaf',description:'ż'.repeat(19950),markdown:'Short guide'},
-    {id:'category-design',type:'category',route:'design',markdown:'## Notes\n[Back](skill://skillhub/ref/SKILL.md)',children:['leaf']},
+    {id:'category-design',type:'category',route:'design',markdown:'## Notes\n[Back](skill://skillhub/ref/SKILL.md)',children:['leaf','ref']},
     {id:'parent',children:['leaf'],description:'Parent'},
     {id:'ref',markdown:'[Category]('+uri+') [Alias](skill://skillhub/categories/design.md) [Notes]('+uri+'#notes) [Guide](skill://skillhub/parent/SKILL.md) [A][guide] [B][guide]\n\n[guide]: '+uri+'\n'},
     {id:'other',type:'category',children:['category-design','parent','ref']}
@@ -742,5 +772,9 @@ test('TOC hints measure generated children and resolve category routes without f
   assert.ok((await readFile(join(native,'ref','SKILL.md'),'utf8')).includes('('+uri+'#toc)'));
   assert.equal(await s.call('edit_category',{id:'design',children:[]}), 'Updated '+uri);
   assert.ok(!(await read('ref.md')).includes(uri+'#toc'));
-  assert.equal(await s.call('edit_category',{id:'design',children:['leaf']}),'Updated '+uri+'#toc');
+  assert.equal(await s.call('edit_category',{id:'design',children:['leaf']}),'Updated '+uri);
+  assert.ok(!(await read('ref.md')).includes(uri+'#toc'));
+  await s.call('edit_skill',{id:'leaf',markdown:'## Long guide\n'+'x'.repeat(20001)});
+  assert.ok((await read('ref.md')).includes(uri+'#toc'));
+  assert.ok((await read('category-design.md#toc')).endsWith(await read('leaf.md#toc')));
 });
