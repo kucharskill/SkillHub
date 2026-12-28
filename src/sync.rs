@@ -103,11 +103,7 @@ fn links(
     }
     Ok(found)
 }
-fn snapshot(
-    root: &Path,
-    skills: &[&Skill],
-    previous: impl Fn(&str) -> io::Result<bool>,
-) -> io::Result<Snapshot> {
+fn snapshot(root: &Path, skills: &[&Skill], required: &[String]) -> io::Result<Snapshot> {
     let root = root.canonicalize()?;
     let mut out = Snapshot::default();
     let mut todo = vec![];
@@ -120,6 +116,21 @@ fn snapshot(
         }
         out.entries.insert(s.id.clone(), file.to_string());
         todo.push(file.to_string());
+    }
+    for uri in required {
+        let Some((id, request)) = uri
+            .strip_prefix("skill://skillhub/")
+            .and_then(|p| p.split_once('/'))
+        else {
+            continue;
+        };
+        let Some(entry) = out.entries.get(id) else {
+            continue;
+        };
+        let raw = request.split(['?', '#']).next().unwrap();
+        let file = locate(entry, raw)
+            .ok_or_else(|| io::Error::other(format!("Invalid local dependency: {uri}")))?;
+        todo.push(file);
     }
     let mut size = 0;
     while let Some(file) = todo.pop() {
@@ -159,11 +170,6 @@ fn snapshot(
                 && target.contains("/rules/");
             if blade && root.join(target).with_extension("blade.php").try_exists()? {
                 return Ok(false);
-            }
-            if previous(target)? {
-                return Err(io::Error::other(format!(
-                    "Previously available reference missing: {file} -> {target}"
-                )));
             }
             crate::diagnostics::record(
                 json!({"event":"reference.missing","file":file,"target":target}),
@@ -212,6 +218,17 @@ enum Mode<'a> {
     Client(&'a crate::registry::Registry),
 }
 
+fn locate(entry: &str, raw: &str) -> Option<String> {
+    let path = percent_encoding::percent_decode_str(raw)
+        .decode_utf8()
+        .ok()?;
+    match path.as_ref() {
+        "SKILL.md" => Some(entry.to_owned()),
+        p if p.starts_with("@source/") => None,
+        p => resolve(entry, p),
+    }
+}
+
 fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option<String> {
     let (request, fragment) = path.split_once('#').unwrap_or((path, ""));
     let raw = request.split('?').next()?;
@@ -224,20 +241,6 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
         let body = sections::select(&uri, fragment, rendered)?;
         let header = sections::metadata(md, &s.id, raw, fragment, &uri)?;
         Some(format!("{location}{header}\n\n---\n\n{body}"))
-    };
-    let decoded = percent_encoding::percent_decode_str(raw)
-        .decode_utf8()
-        .ok()?;
-    let path = decoded.as_ref();
-    if path.starts_with("@source/") {
-        return None;
-    }
-    let locate = |entry: &str| {
-        if path == "SKILL.md" {
-            Some(entry.to_string())
-        } else {
-            resolve(entry, path)
-        }
     };
     let dest = published(store, &s.source);
     let snap = if !s.source.starts_with("./") && dest.try_exists().ok()? {
@@ -252,7 +255,7 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
         }
         if snap.generation.is_none() {
             // Previous releases stored only Markdown. Keep it readable until a full sync succeeds.
-            let file = locate(entry)?;
+            let file = locate(entry, raw)?;
             let md = snap.files.get(&file)?;
             if matches!(mode, Mode::Source) {
                 return Some(md.clone());
@@ -294,7 +297,7 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
             .ok()
             .filter(|p| p.starts_with(&root) && p.is_file())
     };
-    let file = locate(entry)?;
+    let file = locate(entry, raw)?;
     let physical = checked(&file)?;
     let md = fs::read_to_string(&physical).ok()?;
     if matches!(mode, Mode::Source) {
@@ -328,11 +331,32 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
     )
 }
 
-fn sync_source(
+fn local_dependencies(store: &Store, skills: &[Skill]) -> io::Result<Vec<String>> {
+    let mut required = BTreeSet::new();
+    for skill in skills.iter().filter(|s| s.source.starts_with("./")) {
+        let (root, _) = skill
+            .root(store)
+            .ok_or_else(|| io::Error::other(format!("Missing local source: {}", skill.id)))?;
+        let local = snapshot(&root, &[skill], &[])?;
+        for md in local.files.values() {
+            for event in Parser::new(md) {
+                if let Event::Start(Tag::Link { dest_url, .. }) = event
+                    && dest_url.starts_with("skill://skillhub/")
+                {
+                    required.insert(dest_url.to_string());
+                }
+            }
+        }
+    }
+    Ok(required.into_iter().collect())
+}
+
+fn sync_source<'a>(
     store: &Store,
     source: &str,
     skills: &[&Skill],
     auto: bool,
+    dependencies: impl FnOnce() -> io::Result<&'a [String]>,
 ) -> io::Result<&'static str> {
     if source.starts_with("./") {
         for s in skills {
@@ -340,7 +364,7 @@ fn sync_source(
                 .root(store)
                 .ok_or_else(|| io::Error::other("Missing local source"))?
                 .0;
-            snapshot(&root, &[s], |_| Ok(false))?;
+            snapshot(&root, &[s], &[])?;
         }
         return Ok("local");
     }
@@ -363,7 +387,7 @@ fn sync_source(
     fs::create_dir_all(dest.parent().unwrap())?;
     write_json(&stamp, &true)?;
     let root = checkout::checkout(&dir, source)?;
-    publication::publish(&dest, &root, skills)
+    publication::publish(&dest, &root, skills, dependencies()?)
 }
 impl Store {
     pub fn update(&self, args: Value, auto: bool) -> Result<Value, String> {
@@ -399,6 +423,7 @@ impl Store {
         let agents = self.agents(None)?;
         let mut results = vec![];
         let mut ok = true;
+        let local = std::cell::OnceCell::new();
         for source in sources {
             let group = reg
                 .skills
@@ -406,7 +431,12 @@ impl Store {
                 .filter(|s| &s.source == source)
                 .collect::<Vec<_>>();
             let ids = group.iter().map(|s| &s.id).collect::<Vec<_>>();
-            match sync_source(self, source, &group, auto) {
+            match sync_source(self, source, &group, auto, || {
+                local
+                    .get_or_init(|| local_dependencies(self, &reg.skills))
+                    .as_deref()
+                    .map_err(|e| io::Error::other(e.to_string()))
+            }) {
                 Ok(status) => results.push(json!({"skills":ids,"status":status})),
                 Err(e) => {
                     ok = false;
@@ -467,7 +497,7 @@ mod tests {
         fs::write(root.join(script), "v1").unwrap();
         fs::write(root.join(template), [0, 255, 1]).unwrap();
         let dest = published(&store, &skill.source);
-        let publish = || publication::publish(&dest, root, &[&skill]);
+        let publish = || publication::publish(&dest, root, &[&skill], &[]);
         let active = || publication::folder(&dest, &read_json(&dest).unwrap()).unwrap();
         assert_eq!(publish().unwrap(), "published");
         let first = active();
@@ -499,7 +529,7 @@ mod tests {
         );
     }
     #[test]
-    fn external_links_are_relative_and_regressions_preserve_the_old_package() {
+    fn only_local_dependencies_protect_external_files() {
         fs::create_dir_all(".tmp").unwrap();
         let temp = tempfile::tempdir_in(".tmp").unwrap();
         let root = temp.path().join("repo");
@@ -517,7 +547,7 @@ mod tests {
         fs::write(root.join("sub/main.md"), source).unwrap();
         fs::write(root.join("other.md"), "Wrong directory").unwrap();
         fs::write(root.join("sub/guide.md"), "Available").unwrap();
-        let publish = || publication::publish(&dest, &root, &[&skill]);
+        let publish = || publication::publish(&dest, &root, &[&skill], &[]);
         publish().unwrap();
         let rendered = document(&store, &skill, "SKILL.md").unwrap();
         assert_eq!(
@@ -530,9 +560,27 @@ mod tests {
             fs::read_to_string(root.join("sub/main.md")).unwrap(),
             source
         );
+        let dir = store.base.join("skills/local");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("SKILL.md"), "[More](more.md)").unwrap();
+        fs::write(dir.join("more.md"), "[Demo](skill://skillhub/demo/guide.md#topic)\n\n```\n[Sample](skill://skillhub/demo/missing.md)\n```").unwrap();
+        let local: Skill = serde_json::from_value(
+            json!({"source":"./skills/local","id":"local","category":"demo"}),
+        )
+        .unwrap();
+        let required = local_dependencies(&store, &[local]).unwrap();
+        assert_eq!(required, ["skill://skillhub/demo/guide.md#topic"]);
+        let guarded = || publication::publish(&dest, &root, &[&skill], &required);
+        guarded().unwrap();
         fs::remove_file(root.join("sub/guide.md")).unwrap();
-        assert!(publish().is_err());
+        assert!(guarded().is_err());
         assert_eq!(document(&store, &skill, "guide.md").unwrap(), "Available");
+        publish().unwrap();
+        assert!(
+            document(&store, &skill, "SKILL.md")
+                .unwrap()
+                .starts_with("Related Guide [Web]")
+        );
         fs::remove_file(root.join("sub/main.md")).unwrap();
         assert!(publish().is_err());
     }
@@ -553,8 +601,7 @@ mod tests {
         let dest = published(&store, &skill.source);
         fs::create_dir_all(dest.parent().unwrap()).unwrap();
         let publish = || {
-            let old = read_json::<Snapshot>(&dest).unwrap_or_default();
-            let snap = snapshot(root, &[&skill], |p| Ok(old.files.contains_key(p)))?;
+            let snap = snapshot(root, &[&skill], &[])?;
             write_json(&dest, &snap)
         };
         publish().unwrap();
@@ -569,7 +616,7 @@ mod tests {
         );
         assert!(document(&store, &skill, "../../escape.md").is_none());
         assert!(document(&store, &skill, "@source/guide.md").is_none());
-        fs::remove_file(root.join("guide.md")).unwrap();
+        fs::remove_file(root.join("sub/next.md")).unwrap();
         assert!(publish().is_err());
         assert_eq!(document(&store, &skill, "../guide.md").unwrap(), "Original");
         fs::write(root.join("sub/main.md"), "[Escape](../../escape.md)").unwrap();
