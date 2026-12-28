@@ -201,6 +201,7 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
             return Some(rendered);
         };
         let uri = format!("skill://skillhub/{}/{request}", s.id);
+        let rendered = sections::link_children(rendered, &s.children);
         let mut rendered = sections::suggest(store, reg, &rendered);
         let entry = raw == "SKILL.md";
         let mandatory = entry && s.priority == crate::registry::Priority::Mandatory;

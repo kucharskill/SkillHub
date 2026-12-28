@@ -60,6 +60,94 @@ pub fn shortcut(input: &str) -> (&str, String) {
     )
 }
 
+// Match standalone mentions in prose and exact single-backtick spans only.
+// Leave qualified names, paths, escapes and existing Markdown links intact.
+pub(super) fn link_children(md: String, children: &[String]) -> String {
+    if children.is_empty() {
+        return md;
+    }
+    let ids: HashSet<_> = children.iter().map(String::as_str).collect();
+    let mut out = String::new();
+    let mut cursor = 0;
+    let mut skip_until = 0;
+    let mut anchor = false;
+    for (event, span) in parser(&md).into_offset_iter() {
+        if span.start < skip_until {
+            continue;
+        }
+        let inline = match event {
+            Event::Start(
+                Tag::Link { .. } | Tag::Image { .. } | Tag::CodeBlock(_) | Tag::MetadataBlock(_),
+            ) => {
+                skip_until = span.end;
+                continue;
+            }
+            Event::InlineHtml(tag) => {
+                let tag = tag.to_ascii_lowercase();
+                if tag.starts_with("<a ") || tag == "<a>" {
+                    anchor = true;
+                }
+                if tag == "</a>" {
+                    anchor = false;
+                }
+                continue;
+            }
+            Event::Text(_) => false,
+            Event::Code(_) => true,
+            _ => continue,
+        };
+        if anchor {
+            continue;
+        }
+        let raw = &md[span.clone()];
+        for (pos, _) in raw.match_indices(['$', '/']) {
+            if inline && (pos != 1 || !raw.starts_with('`')) {
+                continue;
+            }
+            let start = span.start + pos - usize::from(inline);
+            if md[..start]
+                .chars()
+                .next_back()
+                .is_some_and(|c| !c.is_whitespace() && !"(\"'“‘«*".contains(c))
+            {
+                continue;
+            }
+            let id: &str = raw[pos + 1..]
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+                .next()
+                .unwrap();
+            if !ids.contains(id) {
+                continue;
+            }
+            let end = span.start + pos + 1 + id.len() + usize::from(inline);
+            if inline && (end != span.end || !raw.ends_with('`')) {
+                continue;
+            }
+            let mut after = md[end..].chars();
+            if let Some(c) = after.next() {
+                if ".:?!".contains(c) {
+                    if after
+                        .next()
+                        .is_some_and(|n| !n.is_whitespace() && !")\"'”’»".contains(n))
+                    {
+                        continue;
+                    }
+                } else if !c.is_whitespace() && !",;)\"'”’»*".contains(c) {
+                    continue;
+                }
+            }
+            out.push_str(&md[cursor..start]);
+            write!(out, "[{id}](skill://skillhub/{id}/SKILL.md)").unwrap();
+            cursor = end;
+        }
+    }
+    if cursor == 0 {
+        return md;
+    }
+    out.push_str(&md[cursor..]);
+    out
+}
+
 // Only decorate actual Markdown link destinations. Do not follow links recursively.
 pub fn suggest(store: &Store, reg: &Registry, md: &str) -> String {
     let mut hints = HashMap::new();
@@ -356,6 +444,31 @@ mod tests {
             assert_eq!(relative(id, &path), expected);
         }
     }
+    #[test]
+    fn child_mentions() {
+        let convert = |md: &str| link_children(md.to_owned(), &["helper".into()]);
+        let link = "[helper](skill://skillhub/helper/SKILL.md)";
+        assert_eq!(
+            convert("$helper, /helper. (`$helper`) `/helper`"),
+            format!("{link}, {link}. ({link}) {link}")
+        );
+        let keep = r#"---
+description: $helper
+---
+https://site/helper ./helper dir/helper /helper/file /helper.md /helper?q
+$helper:helper $helper-suffix $helper_x $helper2 $helperą $unknown /other
+\$helper `run $helper` ``$helper`` [use $helper now](https://site/helper)
+![use /helper now](image.png) <a href="/helper">use $helper here</a>
+
+    $helper
+
+```sh
+$helper
+/helper
+```"#;
+        assert_eq!(convert(keep), keep);
+    }
+
     #[test]
     fn mandatory_yaml() {
         let md = "\u{feff}---\r\nname: original\r\ndescription: >-\r\n  Keep exceptions.\r\npriority: low\r\n---\r\n# Intro\nBody";

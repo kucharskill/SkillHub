@@ -436,7 +436,7 @@ test('related skills follow priority, allow shared hidden children and preserve 
     const base=join(s.dir,'skills',id);
     await mkdir(base,{recursive:true});
     await writeFile(join(base,'SKILL.md'),id==='large'?'# Guide\n'+'a'.repeat(21000):'# '+id+'\n');
-    await writeFile(join(base,'note.md'),'# Note');
+    await writeFile(join(base,'note.md'),'# Note\nUse `$large` or /child. Keep $other and $large:large.');
     await s.call('add_skill',{id,category:'demo',source:'./skills/'+id,hidden:id==='large',priority:id==='large'?'high':'medium',description:'Use '+id});
   }
   for(const id of ['parent','other'])await s.call('edit_skill',{id,children:['child','large']});
@@ -447,7 +447,10 @@ test('related skills follow priority, allow shared hidden children and preserve 
   assert.ok(full.includes(link)&&full.indexOf(link)<full.indexOf('skill://skillhub/child/SKILL.md'));
   assert.ok(full.includes('Use child'));
   assert.ok((await read('other.md')).includes(link));
-  assert.ok(!(await read('parent/note.md')).includes(link));
+  const note=await read('parent/note.md#note');
+  assert.ok(note.includes('Use [large]('+link+') or [child](skill://skillhub/child/SKILL.md). Keep $other and $large:large.'));
+  assert.ok(!(await read('child/note.md')).includes(link));
+  assert.ok((await readFile(join(s.dir,'skills/parent/note.md'),'utf8')).includes('`$large`'));
   const toc=await read('parent.md#toc');
   assert.ok(toc.includes('#related-skills-available-through-skill-hub'));
   assert.ok((await read('parent.md#related-skills-available-through-skill-hub')).includes(link));
