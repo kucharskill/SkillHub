@@ -360,6 +360,70 @@ test('agent files preserve user text and resume updates at the registered path',
   await s.call('update',{category:'missing'},true);
 });
 
+test('skill folders receive full copies and drop removed skills',async t=>{
+  const s=await server(t,{skills:[
+    {id:'demo',source:'./skills/demo',category:'writing',children:['helper']},
+    {id:'helper',source:'./skills/helper',category:'writing',hidden:true},
+    {id:'taken',source:'./skills/helper',category:'writing'},
+    {id:'later',source:'./skills/later',category:'writing'}
+  ]});
+  const guide=join(s.dir,'skills','demo','SKILL.md');
+  await mkdir(join(s.dir,'skills','demo'),{recursive:true});
+  await mkdir(join(s.dir,'skills','helper'),{recursive:true});
+  const text='---\nname: original\ndescription: "Edit: files. Use when asked."\n---\n# Guide\n[Setup](skill://skillhub/demo/SKILL.md#guide)\n'+'x'.repeat(20001);
+  await writeFile(guide,text);
+  await writeFile(join(s.dir,'skills','helper','SKILL.md'),'---\ndescription: Help\n---\nHelper');
+  const root=join(s.dir,'agent skills'), at=(...p)=>join(root,...p);
+  const read=id=>readFile(at(id,'SKILL.md'),'utf8');
+  const config=async()=>JSON.parse(await readFile(s.config));
+  const install=()=>s.call('agent_skills_install',{path:root});
+
+  assert.match(await s.call('agent_skills_install',{path:root},true),/./);
+  await s.call('agent_skills_install',{path:'relative'},true);
+  assert.equal((await config()).agentSkillFolders,undefined);
+  await assert.rejects(stat(root),{code:'ENOENT'});
+
+  const own='---\nname: taken\ndescription: Mine\n---\nMine';
+  const stale='---\nname: old\ndescription: Old\nmetadata:\n  source: skillhub\n---\nOld';
+  for(const id of ['taken','old','old-with-files'])await mkdir(at(id),{recursive:true});
+  await mkdir(at('nested','gone'),{recursive:true});
+  await writeFile(at('taken','SKILL.md'),own);
+  await writeFile(at('old','SKILL.md'),stale);
+  await writeFile(at('nested','gone','SKILL.md'),stale.replaceAll('\n','\r\n'));
+  await writeFile(at('old-with-files','SKILL.md'),stale);
+  await writeFile(at('old-with-files','notes.md'),'metadata:\n  source: skillhub');
+
+  assert.match(await install(),/^Installed\.\nWarning: .*taken.*already uses this name/);
+  const copy=await read('demo');
+  assert.ok(copy.startsWith("---\nname: demo\ndescription: 'Edit: files.'\nmetadata:\n  source: skillhub\n---\n"),copy.slice(0,200));
+  assert.ok(copy.includes('Local root: ')&&copy.includes('Use when asked.')&&copy.includes('x'.repeat(20001)));
+  assert.match(copy,/## Related skills[\s\S]*skill:\/\/skillhub\/helper\/SKILL\.md/);
+  assert.doesNotMatch(copy,/#toc|Document size/);
+  assert.equal(await read('taken'),own);
+  assert.deepEqual((await readdir(root)).sort(),['demo','nested','old-with-files','taken']);
+  assert.deepEqual(await readdir(at('nested')),[]);
+  assert.deepEqual(await readdir(at('old-with-files')),['notes.md']);
+  assert.deepEqual((await config()).agentSkillFolders,[root]);
+
+  const time=(await stat(at('demo','SKILL.md'))).mtimeMs;
+  assert.match(await install(),/^Already installed\./);
+  assert.equal((await stat(at('demo','SKILL.md'))).mtimeMs,time);
+
+  await writeFile(guide,text.replace('# Guide','# New guide'));
+  await s.call('update',{skill:'demo'});
+  assert.match(await read('demo'),/# New guide/);
+  await rm(guide);
+  await s.call('update',{},true);
+  assert.match(await read('demo'),/# New guide/);
+  await s.call('edit_skill',{id:'helper',hidden:false});
+  await eventually(async()=>assert.match(await read('helper'),/Helper/));
+  await s.call('edit_skill',{id:'demo',hidden:true});
+  await eventually(async()=>assert.rejects(stat(at('demo')),{code:'ENOENT'}));
+  await rm(root,{recursive:true});
+  assert.equal(await s.call('update',{skill:'helper'}),'Up to date.');
+  await assert.rejects(stat(root),{code:'ENOENT'});
+});
+
 test('short paths, contents and sections share one reader',async t=>{
   const {dir,call,activity}=await server(t,{skills:[
     {id:'demo',category:'test',source:'./skills/pkg',entry:'start.md',priority:'high'},

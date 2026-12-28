@@ -13,6 +13,7 @@ mod registry;
 mod reply;
 mod server;
 mod settings;
+mod skill_files;
 mod store;
 mod sync;
 #[cfg(windows)]

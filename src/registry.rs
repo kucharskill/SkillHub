@@ -9,6 +9,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct Registry {
     #[serde(default, rename = "agentFiles")]
     pub agent_files: Vec<String>,
+    /// Existing agent skill folders that receive copies of visible skills.
+    #[serde(default, rename = "agentSkillFolders")]
+    pub agent_skill_folders: Vec<String>,
     #[serde(rename = "httpPort")]
     pub http_port: Option<u16>,
     #[serde(rename = "profileBackupDir")]

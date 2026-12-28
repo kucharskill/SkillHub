@@ -23,8 +23,13 @@ fn tools(reg: &Registry) -> Vec<Tool> {
             json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false}),
         ),
         tool(
+            "agent_skills_install",
+            "Register an existing agent skills folder by absolute path, for example C:/Users/me/.codex/skills, and copy every visible Skill Hub skill there as <skill>/SKILL.md. Skill Hub then keeps its copies current and removes copies of hidden or deleted skills. Other skills in the folder stay unchanged.",
+            json!({"type":"object","properties":{"path":{"type":"string"}},"required":["path"],"additionalProperties":false}),
+        ),
+        tool(
             "update",
-            "Sync all sources or filter by skill or category. Refresh registered agent files.",
+            "Sync all sources or filter by skill or category. Refresh registered agent files and skill folders.",
             json!({"type":"object","properties":{"skill":{"type":"string"},"category":{"type":"string"}},"maxProperties":1,"additionalProperties":false}),
         ),
         tool(
@@ -149,7 +154,7 @@ fn update_message(report: Value) -> Result<String, String> {
 
 impl Store {
     fn dispatch(&self, name: &str, args: Value) -> Result<Reply, String> {
-        let (raw, reg) = if matches!(name, "agent_install" | "update") {
+        let (raw, reg) = if matches!(name, "agent_install" | "agent_skills_install" | "update") {
             self.load()?
         } else {
             self.catalog()?
@@ -214,8 +219,13 @@ impl Store {
                     read(alias, path)?
                 }
             }
-            "agent_install" if fields.len() == 1 => {
-                let r = self.agents(Some(args["path"].as_str().ok_or("Missing path")?))?;
+            "agent_install" | "agent_skills_install" if fields.len() == 1 => {
+                let path = args["path"].as_str().ok_or("Missing path")?;
+                let r = self.agents(Some(if name == "agent_install" {
+                    crate::agents::Install::File(path)
+                } else {
+                    crate::agents::Install::Skills(path)
+                }))?;
                 warnings(
                     if r["installed"] == true {
                         "Installed."

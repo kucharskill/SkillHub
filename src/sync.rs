@@ -176,10 +176,16 @@ pub fn read_document(
     load_document(store, s, path, Mode::Client(reg))
 }
 
+// Full text for a file in an agent's skill folder, without links to its contents.
+pub fn copy_document(store: &Store, reg: &crate::registry::Registry, s: &Skill) -> Option<String> {
+    load_document(store, s, "SKILL.md", Mode::Copy(reg))
+}
+
 enum Mode<'a> {
     Source,
     Rendered,
     Client(&'a crate::registry::Registry),
+    Copy(&'a crate::registry::Registry),
 }
 
 fn locate(entry: &str, raw: &str) -> Option<String> {
@@ -197,7 +203,7 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
     let (request, fragment) = path.split_once('#').unwrap_or((path, ""));
     let raw = request.split('?').next()?;
     let present = |md: &str, rendered: String, location: String| {
-        let Mode::Client(reg) = mode else {
+        let (Mode::Client(reg) | Mode::Copy(reg)) = mode else {
             return Some(rendered);
         };
         let uri = format!("skill://skillhub/{}/{request}", s.id);
@@ -226,6 +232,9 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
             mandatory.then_some(s.id.as_str()),
             &related,
         )?;
+        if matches!(mode, Mode::Copy(_)) {
+            return Some(format!("{location}{body}"));
+        }
         let header = sections::metadata(md, &s.id, raw, fragment, &uri)?;
         Some(format!("{location}{header}\n\n---\n\n{body}"))
     };

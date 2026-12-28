@@ -16,7 +16,7 @@ pub struct Store {
     pub data: PathBuf,
 }
 
-fn save(path: &Path, bytes: &[u8], create: bool) -> std::io::Result<()> {
+pub(crate) fn save(path: &Path, bytes: &[u8], create: bool) -> std::io::Result<()> {
     let mut tmp = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
     tmp.write_all(bytes)?;
     tmp.as_file().sync_all()?;

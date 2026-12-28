@@ -72,6 +72,24 @@ Create or choose an existing UTF-8 Markdown file. Call `agent_install` with its 
 
 The `agentFiles` array stores the supplied paths. Skill Hub watches `skill-hub.json` while running. Five seconds after the last edit, it refreshes registered sections automatically, including when an editor replaces the file or an MCP tool saves it. No catalog request is needed. Invalid settings leave the last applied catalog and sections available until you fix the file. Skill Hub also refreshes sections at startup and after source updates. Skill Hub silently skips missing files and resumes updates on the next refresh after a file returns to its registered path. It does not search for moved files, recreate them or follow filesystem links. To stop updates, remove the path from the array. To register a moved file, call `agent_install` again with the new path.
 
+## Add skills to an agent's native list
+
+Some agents choose skills from their own skills folder and overlook the catalog in agent instructions. To show Skill Hub entries there, call `agent_skills_install` with the absolute path of an existing folder:
+
+```json
+{"path":"C:/Users/me/.codex/skills"}
+```
+
+For Claude Code, use `C:/Users/me/.claude/skills`. Every visible skill appears as `<skill>/SKILL.md` with its name, a one-sentence description, the full guide and links to related skills. The agent can read the guide directly and opens linked skills through Skill Hub.
+
+Skill Hub updates the copies at startup, after settings change and after source updates. Hiding or deleting a skill removes its copy. Your own skills stay unchanged, including one that has the same name as a Skill Hub entry. In that case, Skill Hub reports the conflict and skips the entry.
+
+Copies are marked with `source: skillhub` under `metadata`. Edit the original skill, because the next refresh replaces changes made in a copy. Skill Hub also removes any other Markdown file with this mark from the folder. To keep an edited version, change or remove the mark and rename its folder.
+
+The `agentSkillFolders` array in `skill-hub.json` stores the paths. To stop updates, remove the path from the array, then delete the copies you no longer need.
+
+Codex CLI 0.176 and later shows only skill names by default. To include descriptions, set `omit_skill_descriptions = false` under `[features]` in the Codex `config.toml`.
+
 ## Settings and updates
 
 Each server start checks for a new executable in the background. The default `updatePath` is `https://api.github.com/repos/kucharskill/SkillHub/releases/latest`. To use a trusted local build, set an absolute path or a path relative to the installed executable. If the file is unavailable, the server checks GitHub and keeps the configured path for the next start. Skill Hub compares SHA-256 digests and verifies the replacement. Failed checks leave the working version in place. Choose **Restart Skill Hub** to apply an update.

@@ -208,14 +208,20 @@ fn refresh_file(path: &Path, block: &str) -> io::Result<bool> {
     Ok(true)
 }
 
+#[derive(Clone, Copy)]
+pub enum Install<'a> {
+    File(&'a str),
+    Skills(&'a str),
+}
+
 impl Store {
-    pub fn agents(&self, install: Option<&str>) -> Result<Value, String> {
+    pub fn agents(&self, install: Option<Install>) -> Result<Value, String> {
         self.refresh(install, false)
     }
 
     pub(crate) fn refresh(
         &self,
-        install: Option<&str>,
+        install: Option<Install>,
         changed_only: bool,
     ) -> Result<Value, String> {
         let lock =
@@ -230,6 +236,32 @@ impl Store {
         let mut written = 0;
         let mut warnings = Vec::new();
         let mut installed = false;
+        let mut folders = reg.agent_skill_folders.clone();
+        let (install, install_skills) = match install {
+            Some(Install::File(path)) => (Some(path), None),
+            Some(Install::Skills(path)) => (None, Some(path)),
+            None => (None, None),
+        };
+        if let Some(path) = install_skills
+            && !folders.iter().any(|p| p == path)
+        {
+            folders.push(path.to_owned());
+        }
+        if !folders.is_empty() {
+            let copies = crate::skill_files::Copies::new(self, &reg);
+            for p in &folders {
+                let new = Some(p.as_str()) == install_skills;
+                match copies.refresh(Path::new(p), &mut warnings) {
+                    Ok(changed) => {
+                        written += changed;
+                        installed |= new && (changed > 0 || folders != reg.agent_skill_folders);
+                    }
+                    Err(e) if new => return Err(e.to_string()),
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+                    Err(e) => warnings.push(json!({"path":p,"error":e.to_string()})),
+                }
+            }
+        }
         if let Some(path) = install {
             let changed = refresh_file(Path::new(path), &block).map_err(|e| e.to_string())?;
             installed = changed || !files.iter().any(|p| p == path);
@@ -248,8 +280,13 @@ impl Store {
                 Err(e) => warnings.push(json!({"path":p,"error":e.to_string()})),
             }
         }
-        if files != reg.agent_files {
-            raw["agentFiles"] = json!(files);
+        if files != reg.agent_files || folders != reg.agent_skill_folders {
+            if files != reg.agent_files {
+                raw["agentFiles"] = json!(files);
+            }
+            if folders != reg.agent_skill_folders {
+                raw["agentSkillFolders"] = json!(folders);
+            }
             crate::profile::write_json(&self.path(), &raw).map_err(|e| e.to_string())?;
         }
         self.runtime.publish(raw);
