@@ -290,7 +290,7 @@ test('agent instructions give executable examples without dynamic category tools
   assert.match(physical(results[2],root,join(root,'SKILL.md')),/wordcraft\/SKILL\.md#wordcraft-guide/);
 });
 
-test('agent files use literal paths, preserve user text and drop missing registrations',async t=>{
+test('agent files preserve user text and resume updates at the registered path',async t=>{
   const s=await server(t,{skills:[
     {id:'demo',source:'./skills/demo',category:'writing',priority:'high',description:'private details'},
     {id:'hidden',source:'./skills/demo',category:'writing',hidden:true}
@@ -331,8 +331,12 @@ test('agent files use literal paths, preserve user text and drop missing registr
   await writeFile(join(s.dir,'skills','demo','SKILL.md'),'Guide');
   const result=await s.call('update',{skill:'demo'});
   assert.equal(result,'Up to date.');
-  assert.deepEqual(JSON.parse(await readFile(s.config)).agentFiles,[]);
+  assert.deepEqual(JSON.parse(await readFile(s.config)).agentFiles,[path]);
   await assert.rejects(read(),{code:'ENOENT'});
+  assert.equal(await readFile(moved,'utf8'),updated);
+  await writeFile(path,before);
+  assert.equal(await s.call('update',{skill:'demo'}),'Up to date.');
+  assert.match(await read(),/New guidance/);
   assert.equal(await readFile(moved,'utf8'),updated);
   await s.call('update',{category:'writing',skill:'demo'},true);
   await s.call('update',{category:'missing'},true);

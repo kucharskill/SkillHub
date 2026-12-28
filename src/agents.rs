@@ -211,7 +211,6 @@ impl Store {
         let block = section(self, &reg);
         let mut files = reg.agent_files.clone();
         let mut written = 0;
-        let mut removed = 0;
         let mut warnings = Vec::new();
         let mut installed = false;
         if let Some(path) = install {
@@ -222,33 +221,23 @@ impl Store {
                 files.push(path.to_owned())
             }
         }
-        files.retain(|p| {
+        for p in &files {
             if Some(p.as_str()) == install {
-                return true;
+                continue;
             }
             match refresh_file(Path::new(p), &block) {
                 Ok(changed) => written += usize::from(changed),
-                Err(e)
-                    if e.kind() == io::ErrorKind::NotFound
-                        && Path::new(p)
-                            .ancestors()
-                            .last()
-                            .is_some_and(|root| root.is_dir()) =>
-                {
-                    removed += 1;
-                    return false;
-                }
+                Err(e) if e.kind() == io::ErrorKind::NotFound => (),
                 Err(e) => warnings.push(json!({"path":p,"error":e.to_string()})),
             }
-            true
-        });
+        }
         if files != reg.agent_files {
             raw["agentFiles"] = json!(files);
             crate::profile::write_json(&self.path(), &raw).map_err(|e| e.to_string())?;
         }
         *LAST_REFRESH.lock().unwrap() = Some(fingerprint(self, &raw));
         Ok(
-            json!({"installed":installed,"registered":files.len(),"written":written,"removed":removed,"warnings":warnings}),
+            json!({"installed":installed,"registered":files.len(),"written":written,"warnings":warnings}),
         )
     }
 }

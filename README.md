@@ -70,7 +70,7 @@ After upgrading from a Markdown-only snapshot, call `update` once or wait for th
 
 Create or choose an existing UTF-8 Markdown file. Call `agent_install` with its absolute path, for example `{"path":"C:/Work/AGENTS.md"}`. This grants Skill Hub permission to keep one section between `<!-- SKILLHUB_START -->` and `<!-- SKILLHUB_END -->` current. It contains category links, short paths grouped by priority and guidance for keeping project favorites in `SKILLS.md`. Full skill descriptions and category instructions are available on demand.
 
-The `agentFiles` array stores the supplied paths. Skill Hub refreshes the section at startup, on catalog edits and on `update`. Manual configuration edits take effect on the next catalog request. Missing files are dropped from the list. Skill Hub does not search for moved files, recreate them or follow filesystem links. To stop updates, remove the path from the array. To register a moved file, call `agent_install` again with the new path.
+The `agentFiles` array stores the supplied paths. Skill Hub refreshes the section at startup, on catalog edits and on `update`. Manual configuration edits take effect on the next catalog request. Skill Hub silently skips missing files and resumes updates on the next refresh after a file returns to its registered path. It does not search for moved files, recreate them or follow filesystem links. To stop updates, remove the path from the array. To register a moved file, call `agent_install` again with the new path.
 
 ## Settings and updates
 
