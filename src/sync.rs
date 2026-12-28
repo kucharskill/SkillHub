@@ -202,9 +202,15 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
         };
         let uri = format!("skill://skillhub/{}/{request}", s.id);
         let mut rendered = sections::suggest(store, reg, &rendered);
+        let entry = raw == "SKILL.md";
+        let mandatory = entry && s.priority == crate::registry::Priority::Mandatory;
+        let related = if entry {
+            reg.related(store, s)
+        } else {
+            String::new()
+        };
         let mut combined;
-        let md = if raw == "SKILL.md" && !s.children.is_empty() {
-            let related = reg.related(store, s);
+        let md = if !related.is_empty() {
             rendered.push_str(&related);
             combined = md.to_owned();
             combined.push_str(&related);
@@ -212,7 +218,13 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
         } else {
             md
         };
-        let body = sections::select(&uri, fragment, rendered)?;
+        let body = sections::select(
+            &uri,
+            fragment,
+            rendered,
+            mandatory.then_some(s.id.as_str()),
+            &related,
+        )?;
         let header = sections::metadata(md, &s.id, raw, fragment, &uri)?;
         Some(format!("{location}{header}\n\n---\n\n{body}"))
     };

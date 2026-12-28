@@ -53,7 +53,18 @@ pub fn summary(store: &Store, reg: &Registry) -> String {
     if lines.is_empty() {
         "No categories.".into()
     } else {
-        lines.join("\n")
+        let list = lines.join("\n");
+        if reg
+            .skills
+            .iter()
+            .any(|s| !s.hidden && s.priority == crate::registry::Priority::Mandatory)
+        {
+            format!(
+                "For tasks matching a Mandatory skill's scope, you MUST read and follow it before starting. Check the category for scope and exceptions. Read all applicable sections. Related skills have their own priorities.\n\n{list}"
+            )
+        } else {
+            list
+        }
     }
 }
 

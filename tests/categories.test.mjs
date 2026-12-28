@@ -402,6 +402,34 @@ test('short paths, contents and sections share one reader',async t=>{
   assert.equal(await readFile(join(pkg,'start.md'),'utf8'),md);
 });
 
+test('mandatory parents expose scope, contents and related skills without inheritance',async t=>{
+  const s=await server(t,{skills:[]});
+  const original='---\nname: original\ndescription: Edit prose except prompts.\n---\n# Guide\n## First\n'+'a'.repeat(21000)+'\n## Last\nEnd\n';
+  for(const id of ['helper','editor']){
+    const base=join(s.dir,'skills',id);
+    await mkdir(base,{recursive:true});
+    await writeFile(join(base,'SKILL.md'),id==='editor'?original:'# Helper');
+    await s.call('add_skill',{id,category:'demo',source:'./skills/'+id,priority:'high'});
+  }
+  await s.call('edit_skill',{id:'editor',priority:'mandatory',children:['helper']});
+  const read=skill=>s.call('skills_catalog',{skill});
+  const summary=await s.call('skills_catalog');
+  assert.match(summary,/MUST read and follow[\s\S]*Mandatory: editor\.md#toc\. High: helper\.md/);
+  assert.ok(!(await read('helper.md')).includes('MANDATORY'));
+  const toc=await read('editor.md#toc');
+  assert.ok(toc.includes('priority: mandatory')&&toc.includes('Edit prose except prompts.'));
+  for(const slug of ['guide','first','last','related-skills-available-through-skill-hub']){
+    const uri='skill://skillhub/editor/SKILL.md#'+slug;
+    const section=await s.call('skills_read',{uri});
+    assert.equal(section,await read('editor.md#'+slug));
+    assert.ok(section.includes('('+uri+') **(current)**')&&section.includes('description: MANDATORY'));
+    for(const target of ['guide','first','last','related-skills-available-through-skill-hub'])
+      assert.ok(section.includes('SKILL.md#'+target+')'));
+    assert.equal(section.split('skill://skillhub/helper/SKILL.md').length,2);
+  }
+  assert.equal(await readFile(join(s.dir,'skills/editor/SKILL.md'),'utf8'),original);
+});
+
 test('related skills follow priority, allow shared hidden children and preserve the original',async t=>{
   const s=await server(t,{skills:[]});
   for(const id of ['parent','other','child','large']){

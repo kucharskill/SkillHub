@@ -37,6 +37,7 @@ pub struct Category {
 )]
 #[serde(rename_all = "lowercase")]
 pub enum Priority {
+    Mandatory,
     High,
     #[default]
     Medium,
@@ -74,6 +75,7 @@ pub struct Skill {
 impl Priority {
     pub fn label(self) -> &'static str {
         match self {
+            Self::Mandatory => "Mandatory",
             Self::High => "High",
             Self::Medium => "Medium",
             Self::Low => "Low",
@@ -193,7 +195,7 @@ impl Registry {
             .collect::<Vec<_>>();
         children.sort_by_key(|s| s.priority);
         let mut md = String::from(
-            "\n\n## Related skills available through Skill Hub\n\nRead relevant skills with `skills_read` using the linked URI.\n",
+            "\n\n## Related skills available through Skill Hub\n\nEach related skill has its own priority. Read relevant skills with `skills_read` using the linked URI.\n",
         );
         for child in children {
             child.append_listing(store, &mut md);

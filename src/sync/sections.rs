@@ -162,43 +162,123 @@ fn headings(md: &str) -> Vec<Heading> {
     result
 }
 
-pub(super) fn select(uri: &str, fragment: &str, md: String) -> Option<String> {
+fn append_contents(
+    out: &mut String,
+    uri: &str,
+    list: &[Heading],
+    current: Option<&str>,
+) -> Option<()> {
+    let min = list.iter().map(|h| h.level).min()?;
+    for h in list {
+        let label = if h.title.is_empty() {
+            &h.slug
+        } else {
+            &h.title
+        };
+        let label = label
+            .replace('\\', "\\\\")
+            .replace('[', "\\[")
+            .replace(']', "\\]");
+        writeln!(
+            out,
+            "{}- [{label}]({uri}#{}){}",
+            "  ".repeat(h.level - min),
+            h.slug,
+            if current == Some(&h.slug) {
+                " **(current)**"
+            } else {
+                ""
+            }
+        )
+        .unwrap();
+    }
+
+    Some(())
+}
+
+const RULE: &str = "MANDATORY for tasks within this skill's scope. Read and follow all applicable sections before proceeding.";
+
+// Only enrich the returned Markdown. Keep source files and source line numbers intact.
+fn required_header(id: &str, md: &str) -> (String, usize) {
+    use serde_yaml_ng::{Mapping, Value};
+    let mut fields = Mapping::new();
+    let mut offset = 0;
+    let input = md.trim_start_matches('\u{feff}');
+    if let Some((Event::Start(Tag::MetadataBlock(_)), span)) =
+        parser(input).into_offset_iter().next()
+    {
+        let block = input[span.clone()].trim_end();
+        if let Some((yaml, _)) = block
+            .split_once('\n')
+            .and_then(|(_, rest)| rest.rsplit_once('\n'))
+        {
+            if let Ok(map) = serde_yaml_ng::from_str::<Mapping>(yaml) {
+                fields = map;
+                offset = md.len() - input.len() + span.end;
+            } else {
+                return (format!("**{RULE}**\n\n"), 0);
+            }
+        }
+    }
+    fields
+        .entry("name".into())
+        .or_insert(Value::String(id.into()));
+    let desc = fields
+        .get("description")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let description = format!("{RULE} {desc}");
+    fields.insert("description".into(), description.trim_end().into());
+    fields.insert("priority".into(), "mandatory".into());
+    match serde_yaml_ng::to_string(&fields) {
+        Ok(yaml) => (format!("---\n{yaml}---\n\n"), offset),
+        Err(_) => (format!("**{RULE}**\n\n"), 0),
+    }
+}
+
+pub(super) fn select(
+    uri: &str,
+    fragment: &str,
+    md: String,
+    mandatory: Option<&str>,
+    related: &str,
+) -> Option<String> {
+    let (header, offset) = mandatory
+        .map(|id| required_header(id, &md))
+        .unwrap_or_default();
     if fragment.is_empty() {
-        return Some(md);
+        return Some(if mandatory.is_some() {
+            format!("{header}{}", &md[offset..])
+        } else {
+            md
+        });
     }
     let list = headings(&md);
     if fragment == "toc" {
         let first = list.first()?;
         let mut out = format!(
-            "Use skills_read with the section links below. Read applicable prerequisites and mandatory instructions before proceeding.\n\n[Full document]({uri})\n\n{}",
-            &md[..first.start]
+            "{header}Use skills_read with the section links below. Read applicable prerequisites and mandatory instructions before proceeding.\n\n[Full document]({uri})\n\n{}",
+            &md[offset..first.start]
         );
-        let min = list.iter().map(|h| h.level).min()?;
-        for h in list {
-            let label = if h.title.is_empty() {
-                &h.slug
-            } else {
-                &h.title
-            };
-            let label = label
-                .replace('\\', "\\\\")
-                .replace('[', "\\[")
-                .replace(']', "\\]");
-            writeln!(
-                out,
-                "{}- [{label}]({uri}#{})",
-                "  ".repeat(h.level - min),
-                h.slug
-            )
-            .unwrap();
-        }
+        append_contents(&mut out, uri, &list, None)?;
         return Some(out);
     }
     let fragment = percent_encoding::percent_decode_str(fragment)
         .decode_utf8()
         .ok()?;
     let range = section_range(&list, &fragment, md.len())?;
-    Some(md[range].to_owned())
+    let mut out = header;
+    if mandatory.is_some() {
+        out.push_str("## Contents\n\n");
+        append_contents(&mut out, uri, &list, Some(&fragment))?;
+        out.push('\n');
+    }
+    let include_related = !related.is_empty() && range.end <= md.len() - related.trim_start().len();
+    out.push_str(&md[range]);
+    if include_related {
+        out.push_str(related);
+    }
+    Some(out)
 }
 
 fn section_range(list: &[Heading], slug: &str, len: usize) -> Option<std::ops::Range<usize>> {
@@ -277,16 +357,32 @@ mod tests {
         }
     }
     #[test]
+    fn mandatory_yaml() {
+        let md = "\u{feff}---\r\nname: original\r\ndescription: >-\r\n  Keep exceptions.\r\npriority: low\r\n---\r\n# Intro\nBody";
+        let full = select("u", "", md.into(), Some("demo"), "").unwrap();
+        assert!(
+            full.contains("priority: mandatory")
+                && full.contains("Keep exceptions.")
+                && full.contains("name: original")
+                && !full.contains("priority: low"),
+            "{full}"
+        );
+        assert!(full.ends_with("# Intro\nBody"));
+        let section = select("u", "intro", md.into(), Some("demo"), "").unwrap();
+        assert!(section.contains("[Intro](u#intro) **(current)**"));
+    }
+
+    #[test]
     fn headings_and_fragments() {
         let md = "---\nname: sample\n---\nIntro\n# TOC\n## A *B*\n### Child\nbody\n## A B\n## A B-1\n## Łódź\n~~~\n# example\n~~~";
-        let toc = select("u", "toc", md.into()).unwrap();
+        let toc = select("u", "toc", md.into(), None, "").unwrap();
         assert!(toc.contains("Intro") && !toc.contains("example"));
         for slug in ["toc-1", "a-b", "a-b-1", "a-b-1-1", "łódź"] {
             assert!(toc.contains(&format!("(u#{slug})")));
-            assert!(select("u", slug, md.into()).is_some());
+            assert!(select("u", slug, md.into(), None, "").is_some());
         }
         assert_eq!(
-            select("u", "a-b", md.into()).unwrap(),
+            select("u", "a-b", md.into(), None, "").unwrap(),
             "## A *B*\n### Child\nbody\n"
         );
         assert!(!large(&"a".repeat(22000)));
