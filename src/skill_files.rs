@@ -48,19 +48,8 @@ fn first_sentence(text: &str, limit: usize) -> String {
     format!("{short}...")
 }
 
-// Hidden skills have no copy of their own, so their parent's description names them.
 fn describe(text: &str, reg: &Registry, skill: &Skill) -> String {
-    let mut hidden: Vec<_> = skill
-        .children
-        .iter()
-        .filter_map(|id| reg.skills.iter().find(|s| &s.id == id && s.hidden))
-        .collect();
-    hidden.sort_by_key(|s| s.priority);
-    let names = hidden
-        .iter()
-        .map(|s| s.id.as_str())
-        .collect::<Vec<_>>()
-        .join(", ");
+    let names = reg.hidden_children(skill);
     let suffix = if names.is_empty() {
         String::new()
     } else {

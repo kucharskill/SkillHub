@@ -203,6 +203,21 @@ impl Registry {
         seen
     }
 
+    // Listings omit hidden skills, so the parent's entry names its direct hidden children.
+    pub fn hidden_children(&self, parent: &Skill) -> String {
+        let mut hidden: Vec<_> = parent
+            .children
+            .iter()
+            .filter_map(|id| self.skills.iter().find(|s| &s.id == id && s.hidden))
+            .collect();
+        hidden.sort_by_key(|s| s.priority);
+        hidden
+            .iter()
+            .map(|s| s.id.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     pub fn related(&self, store: &Store, parent: &Skill) -> String {
         if parent.children.is_empty() {
             return String::new();

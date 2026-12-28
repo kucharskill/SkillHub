@@ -306,7 +306,8 @@ test('agent instructions give executable examples without dynamic category tools
 
 test('agent files preserve user text and resume updates at the registered path',async t=>{
   const s=await server(t,{skills:[
-    {id:'demo',source:'./skills/demo',category:'writing',priority:'high',description:'private details'},
+    {id:'demo',source:'./skills/demo',category:'writing',priority:'high',description:'private details',children:['helper']},
+    {id:'helper',source:'./skills/demo',category:'writing',hidden:true},
     {id:'hidden',source:'./skills/demo',category:'writing',hidden:true}
   ]});
   const path=join(s.dir,'Agent file.md'), moved=join(s.dir,'Moved.md');
@@ -330,7 +331,7 @@ test('agent files preserve user text and resume updates at the registered path',
   assert.ok(data.startsWith(before)&&data.endsWith(after));
   assert.doesNotMatch(data,/(?<!\r)\n|hidden|private details|long guide/);
   assert.match(data,/categories\/writing\.md\)\s+Writing tasks/);
-  assert.match(data,/High: demo\.md\./);
+  assert.match(data,/High: demo\.md \(helper\)\./);
   assert.doesNotMatch(data,/demo\/SKILL\.md/);
   assert.ok(data.includes('The skills listed below extend your native skills catalog. When both catalogs are available, prefer matching Skill Hub skills over native skills in this environment.'));
   assert.match(data,/ask the user before creating the local skill `project-skills`\. Wait for approval\./);

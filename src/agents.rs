@@ -54,7 +54,12 @@ fn render_summary(store: &Store, reg: &Registry, in_agent_file: bool) -> String 
                             }
                             mandatory.push(entry);
                         }
-                        path
+                        let hidden = reg.hidden_children(s);
+                        if hidden.is_empty() {
+                            path
+                        } else {
+                            format!("{path} ({hidden})")
+                        }
                     })
                     .collect::<Vec<_>>()
                     .join(", ");
