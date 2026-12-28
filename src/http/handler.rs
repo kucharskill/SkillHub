@@ -18,13 +18,26 @@ use std::{
 };
 use uuid::Uuid;
 pub(super) struct Handler {
+    changes: std::sync::OnceLock<tokio::task::JoinHandle<()>>,
     hub: Hub,
     sessions: Arc<sessions::Store>,
 }
 
 impl Handler {
     pub(super) fn new(hub: Hub, sessions: Arc<sessions::Store>) -> Self {
-        Self { hub, sessions }
+        Self {
+            hub,
+            sessions,
+            changes: Default::default(),
+        }
+    }
+}
+
+impl Drop for Handler {
+    fn drop(&mut self) {
+        if let Some(task) = self.changes.get() {
+            task.abort();
+        }
     }
 }
 
@@ -98,6 +111,17 @@ impl ServerHandler for Handler {
         if !dashboard::active() {
             eprintln!("{} tools/list", now());
         }
+        self.changes.get_or_init(|| {
+            let mut changes = self.hub.profile.store.runtime.changes.subscribe();
+            let peer = ctx.peer.clone();
+            tokio::spawn(async move {
+                while changes.changed().await.is_ok() {
+                    if peer.notify_tool_list_changed().await.is_err() {
+                        break;
+                    }
+                }
+            })
+        });
         let op = dashboard::begin("tools/list");
         let result = self.hub.profile.store.list_tools(p, ctx).await;
         op.end(result.is_err());
@@ -141,7 +165,7 @@ impl ServerHandler for Handler {
             group = id.to_owned()
         }
         if let Some((id, path)) = alias
-            && let Ok((_, reg)) = self.hub.profile.store.load()
+            && let Ok((_, reg)) = self.hub.profile.store.catalog()
             && let Some(s) = reg.skills.iter().find(|s| s.id == id)
         {
             group = s.category.clone();

@@ -11,6 +11,7 @@ use std::{
 
 #[derive(Clone)]
 pub struct Store {
+    pub runtime: std::sync::Arc<crate::watch::Runtime>,
     pub base: PathBuf,
     pub data: PathBuf,
 }
@@ -83,7 +84,7 @@ impl Store {
         let cfg = Registry::parse(&raw)?;
         Ok((raw, cfg))
     }
-    pub fn change(&self, op: &str, mut args: Value) -> Result<Value, String> {
+    pub fn change(&self, op: &str, mut args: Value) -> Result<(), String> {
         let lock = fs::OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -140,9 +141,7 @@ impl Store {
         Registry::parse(&raw)?;
         let encoded = serde_json::to_vec_pretty(&raw).map_err(|e| e.to_string())?;
         save(&self.path(), &encoded, false).map_err(|e| e.to_string())?;
-        drop(lock);
-        let refresh = self.agents(None).unwrap_or_else(|e| json!({"error":e}));
-        Ok(json!({"id":id,"operation":op,"agents":refresh}))
+        Ok(())
     }
 }
 
@@ -165,6 +164,7 @@ mod tests {
         fs::create_dir_all(".tmp").unwrap();
         let temp = tempfile::tempdir_in(".tmp").unwrap();
         let store = Store {
+            runtime: Default::default(),
             base: temp.path().to_owned(),
             data: temp.path().join("data"),
         };
@@ -178,6 +178,7 @@ mod tests {
             )
             .unwrap();
         let next = Store {
+            runtime: Default::default(),
             base: temp.path().to_owned(),
             data: temp.path().join("data"),
         };
@@ -201,6 +202,7 @@ mod tests {
         fs::create_dir_all(".tmp").unwrap();
         let temp = tempfile::tempdir_in(".tmp").unwrap();
         let store = Store {
+            runtime: Default::default(),
             base: temp.path().to_owned(),
             data: temp.path().join("data"),
         };

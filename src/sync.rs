@@ -405,7 +405,6 @@ impl Store {
         } else {
             sources.extend(reg.skills.iter().map(|s| &s.source))
         }
-        let agents = self.agents(None)?;
         let mut results = vec![];
         let mut ok = true;
         let local = std::cell::OnceCell::new();
@@ -429,20 +428,18 @@ impl Store {
                 }
             }
         }
+        let agents = self.agents(None)?;
         Ok(json!({"ok":ok,"sources":results,"agents":agents}))
     }
     pub fn start_sync(&self) {
+        if std::env::var("SKILLHUB_DISABLE_AUTO_SYNC").as_deref() == Ok("1") {
+            return;
+        }
         let store = self.clone();
         tokio::spawn(async move {
             loop {
                 let s = store.clone();
-                let result = tokio::task::spawn_blocking(move || {
-                    if std::env::var("SKILLHUB_DISABLE_AUTO_SYNC").as_deref() == Ok("1") {
-                        return s.agents(None);
-                    }
-                    s.update(json!({}), true)
-                })
-                .await;
+                let result = tokio::task::spawn_blocking(move || s.update(json!({}), true)).await;
                 if !matches!(result,Ok(Ok(ref v)) if v["ok"]!=false && v["agents"]["warnings"].as_array().is_none_or(Vec::is_empty))
                 {
                     crate::diagnostics::record(
@@ -463,6 +460,7 @@ mod tests {
         fs::create_dir_all(".tmp").unwrap();
         let temp = tempfile::tempdir_in(".tmp").unwrap();
         let store = Store {
+            runtime: Default::default(),
             base: temp.path().into(),
             data: temp.path().join("data"),
         };
@@ -542,6 +540,7 @@ mod tests {
         let temp = tempfile::tempdir_in(".tmp").unwrap();
         let root = temp.path().join("repo");
         let store = Store {
+            runtime: Default::default(),
             base: temp.path().into(),
             data: temp.path().join("data"),
         };
@@ -598,6 +597,7 @@ mod tests {
         let temp = tempfile::tempdir_in(".tmp").unwrap();
         let root = temp.path();
         let store = Store {
+            runtime: Default::default(),
             base: root.into(),
             data: root.join("data"),
         };

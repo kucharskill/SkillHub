@@ -135,7 +135,7 @@ pub fn sample(hub: &crate::hub::Hub) {
             let categories = hub
                 .profile
                 .store
-                .load()
+                .catalog()
                 .ok()
                 .map(|(_, reg)| reg.views().len());
             update(|s| {

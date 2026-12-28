@@ -11,6 +11,17 @@ const binary = process.platform === 'win32' ? 'skill-hub.exe' : 'skill-hub';
 const legacy='2025-11-25', modern='2026-07-28';
 const info={name:'catalog-test',version:'1'};
 
+async function eventually(check) {
+  const end=Date.now()+10000;
+  for(;;){
+    try { await check(); return; }
+    catch(error) {
+      if(Date.now()>=end) throw error;
+      await delay(100);
+    }
+  }
+}
+
 function physical(text,root,file){
   const [base,doc]=text.split('\n');
   assert.equal(base.trimEnd(),'Local root: '+root.replaceAll('\\','/'));
@@ -310,6 +321,8 @@ test('agent files preserve user text and resume updates at the registered path',
   assert.equal((await stat(path)).mtimeMs,time);
   assert.match(await read(),/categories\/writing\.md/);
   await s.call('edit_category',{id:'writing',description:'Writing tasks',tool:false,markdown:'long guide'});
+  assert.doesNotMatch(await read(),/Writing tasks/);
+  await eventually(async()=>assert.match(await read(),/Writing tasks/));
   const data=await read();
   assert.ok(data.startsWith(before)&&data.endsWith(after));
   assert.doesNotMatch(data,/(?<!\r)\n|hidden|private details|long guide/);
@@ -326,8 +339,7 @@ test('agent files preserve user text and resume updates at the registered path',
   const manual=JSON.parse(await readFile(s.config));
   manual.categories.writing.description='New guidance';
   await writeFile(s.config,JSON.stringify(manual));
-  await s.tools();
-  assert.match(await read(),/New guidance/);
+  await eventually(async()=>assert.match(await read(),/New guidance/));
   const updated=await read();
   await rename(path,moved);
   await mkdir(join(s.dir,'skills','demo'),{recursive:true});
@@ -448,7 +460,7 @@ test('mandatory parents expose scope, contents and related skills without inheri
   assert.doesNotMatch(await s.call('skills_catalog'),/editor\.md|Edit prose/);
   await s.call('edit_skill',{id:'helper',hidden:true});
   assert.doesNotMatch(await s.call('skills_catalog'),/Mandatory|MUST|Specific scope/);
-  assert.doesNotMatch(await installed(),/Mandatory|MUST|Specific scope|editor\.md|Edit prose/);
+  await eventually(async()=>assert.doesNotMatch(await installed(),/Mandatory|MUST|Specific scope|editor\.md|Edit prose/));
   assert.match(await installed(),/### Available categories/);
 });
 
@@ -506,4 +518,55 @@ test('related skills follow priority, allow shared hidden children and preserve 
   await s.call('edit_skill',{id:'parent',children:[]});
   assert.ok(!(await read('parent.md')).includes(link));
   assert.ok((await read('other.md')).includes(link));
+});
+
+test('watch config replacements, debounce writes and retain the valid catalog on errors',async t=>{
+  const s=await server(t,{skills:[],categories:{demo:{description:'Initial description'}}});
+  const path=join(s.dir,'Agent.md');
+  await writeFile(path,'# Keep me\n');
+  await s.call('agent_install',{path});
+  const initial=await readFile(path,'utf8');
+  assert.match(initial,/Initial description/);
+  const config=JSON.parse(await readFile(s.config,'utf8'));
+  const save=async description=>{
+    config.categories.demo.description=description;
+    await writeFile(s.config+'.new',JSON.stringify(config));
+    await rename(s.config+'.new',s.config);
+  };
+  await save('Intermediate description');
+  await delay(2800);
+  await save('Final description');
+  await delay(2900);
+  assert.equal(await readFile(path,'utf8'),initial);
+  await eventually(async()=>assert.match(await readFile(path,'utf8'),/Final description/));
+  const stamp=(await stat(path)).mtimeMs;
+  await save('Final description');
+  await delay(5500);
+  assert.equal((await stat(path)).mtimeMs,stamp);
+  await writeFile(s.config,'{"skills":false}');
+  await delay(5500);
+  assert.equal((await stat(path)).mtimeMs,stamp);
+  assert.match(await s.call('skills_catalog'),/Final description/);
+  await s.call('edit_category',{id:'demo',description:'Invalid edit'},true);
+  assert.equal(await readFile(s.config,'utf8'),'{"skills":false}');
+  await save('Recovered description');
+  await eventually(async()=>assert.match(await readFile(path,'utf8'),/Recovered description/));
+});
+
+test('external category edits notify a subscribed MCP session',async t=>{
+  const s=await server(t,{skills:[]});
+  assert.ok(!(await s.tools()).some(tool=>tool.name==='skills_for_demo'));
+  const signal=AbortSignal.timeout(12000);
+  const stream=await fetch(s.url,{headers:{...s.headers,accept:'text/event-stream'},signal});
+  assert.equal(stream.status,200);
+  const config=JSON.parse(await readFile(s.config,'utf8'));
+  config.categories={demo:{description:'New tools'}};
+  await writeFile(s.config,JSON.stringify(config));
+  let data='';
+  for await (const chunk of stream.body){
+    data+=Buffer.from(chunk).toString();
+    if(data.includes('notifications/tools/list_changed'))break;
+  }
+  assert.ok(data.includes('notifications/tools/list_changed'));
+  assert.ok((await s.tools()).some(tool=>tool.name==='skills_for_demo'));
 });

@@ -208,31 +208,23 @@ fn refresh_file(path: &Path, block: &str) -> io::Result<bool> {
     Ok(true)
 }
 
-static LAST_REFRESH: std::sync::Mutex<Option<[u8; 32]>> = std::sync::Mutex::new(None);
-fn fingerprint(store: &Store, raw: &Value) -> [u8; 32] {
-    use sha2::{Digest, Sha256};
-    Sha256::new()
-        .chain_update(store.path().as_os_str().as_encoded_bytes())
-        .chain_update(raw.to_string())
-        .finalize()
-        .into()
-}
 impl Store {
-    pub fn catalog(&self) -> Result<(Value, Registry), String> {
-        let (raw, reg) = self.load()?;
-        if !reg.agent_files.is_empty()
-            && *LAST_REFRESH.lock().unwrap() != Some(fingerprint(self, &raw))
-        {
-            self.agents(None)?;
-        }
-        Ok((raw, reg))
+    pub fn agents(&self, install: Option<&str>) -> Result<Value, String> {
+        self.refresh(install, false)
     }
 
-    pub fn agents(&self, install: Option<&str>) -> Result<Value, String> {
+    pub(crate) fn refresh(
+        &self,
+        install: Option<&str>,
+        changed_only: bool,
+    ) -> Result<Value, String> {
         let lock =
             crate::profile::lock_file(&self.base, ".skillhub.lock").map_err(|e| e.to_string())?;
         lock.lock().map_err(|e| e.to_string())?;
         let (mut raw, reg) = self.load()?;
+        if changed_only && self.runtime.applied.lock().unwrap().as_ref() == Some(&raw) {
+            return Ok(Value::Null);
+        }
         let block = section(self, &reg);
         let mut files = reg.agent_files.clone();
         let mut written = 0;
@@ -260,7 +252,7 @@ impl Store {
             raw["agentFiles"] = json!(files);
             crate::profile::write_json(&self.path(), &raw).map_err(|e| e.to_string())?;
         }
-        *LAST_REFRESH.lock().unwrap() = Some(fingerprint(self, &raw));
+        self.runtime.publish(raw);
         Ok(
             json!({"installed":installed,"registered":files.len(),"written":written,"warnings":warnings}),
         )

@@ -17,6 +17,7 @@ mod sync;
 #[cfg(windows)]
 mod update;
 mod usage;
+mod watch;
 use hub::Hub;
 use profile::Profile;
 use std::{
@@ -87,6 +88,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         return Err("Refusing to use an MCP Hub profile".into());
     }
     let store = Store {
+        runtime: Default::default(),
         data: dir.clone(),
         base: env::current_exe()?
             .parent()
@@ -121,6 +123,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(windows)]
     let _update = update::start();
     hub.usage.start();
+    hub.profile.store.start_watching();
     hub.profile.store.start_sync();
     listener.serve(hub).await?;
     Ok(())

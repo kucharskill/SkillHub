@@ -10,7 +10,7 @@ pub struct Category {
 }
 
 fn load(profile: &Profile) -> io::Result<Inventory> {
-    let (_, reg) = profile.store.load().map_err(io::Error::other)?;
+    let (_, reg) = profile.store.catalog().map_err(io::Error::other)?;
     Ok(reg
         .views()
         .into_iter()

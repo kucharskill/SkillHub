@@ -147,7 +147,7 @@ fn update_message(report: Value) -> Result<String, String> {
 }
 
 impl Store {
-    fn dispatch(&self, name: &str, args: Value) -> Result<(String, bool), String> {
+    fn dispatch(&self, name: &str, args: Value) -> Result<String, String> {
         let (raw, reg) = if matches!(name, "agent_install" | "update") {
             self.load()?
         } else {
@@ -248,13 +248,12 @@ impl Store {
                 };
                 let inferred =
                     name == "delete_category" && reg.skills.iter().any(|s| s.category == id);
-                let r = self.change(name, args)?;
-                let msg = if inferred {
+                self.change(name, args)?;
+                if inferred {
                     format!("Removed settings for {uri}. Category still in use.")
                 } else {
                     format!("{verb} {uri}")
-                };
-                return Ok((warnings(msg, &r["agents"]), true));
+                }
             }
             _ if fields.is_empty() => category(
                 name.strip_prefix("skills_for_").ok_or("Unknown tool")?,
@@ -262,7 +261,7 @@ impl Store {
             )?,
             _ => return Err("Unknown tool or invalid arguments".into()),
         };
-        Ok((result, false))
+        Ok(result)
     }
 }
 impl ServerHandler for Store {
@@ -286,7 +285,7 @@ impl ServerHandler for Store {
     async fn call_tool(
         &self,
         p: CallToolRequestParams,
-        ctx: RequestContext<RoleServer>,
+        _ctx: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let args = Value::Object(p.arguments.unwrap_or_default());
         if p.name == "logs" {
@@ -304,12 +303,7 @@ impl ServerHandler for Store {
             .await
             .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
         let reply = match result {
-            Ok((value, changed)) => {
-                if changed {
-                    let _ = ctx.peer.notify_tool_list_changed().await;
-                }
-                CallToolResult::success(vec![ContentBlock::text(value)])
-            }
+            Ok(value) => CallToolResult::success(vec![ContentBlock::text(value)]),
             Err(message) => CallToolResult::error(vec![ContentBlock::text(message)]),
         };
         Ok(CallToolResponse::Complete(reply))
