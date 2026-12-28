@@ -17,6 +17,11 @@ fn inline(s: &str) -> String {
 }
 
 pub fn summary(store: &Store, reg: &Registry) -> String {
+    render_summary(store, reg, false)
+}
+
+fn render_summary(store: &Store, reg: &Registry, in_agent_file: bool) -> String {
+    let mut mandatory = Vec::new();
     let mut lines = Vec::new();
     for (id, v) in reg.views() {
         let name = inline(&v.name)
@@ -34,11 +39,22 @@ pub fn summary(store: &Store, reg: &Registry) -> String {
                 let aliases = group
                     .iter()
                     .map(|s| {
-                        format!(
+                        let path = format!(
                             "{}.md{}",
                             s.id,
                             crate::sync::sections::hint(store, s, "SKILL.md")
-                        )
+                        );
+                        if s.priority == crate::registry::Priority::Mandatory {
+                            let mut entry = format!("- {path}");
+                            if let Some(desc) = s.listing(store)["description"].as_str() {
+                                let desc = inline(desc);
+                                if !desc.is_empty() {
+                                    entry.push_str(&format!("  \n  {desc}"));
+                                }
+                            }
+                            mandatory.push(entry);
+                        }
+                        path
                     })
                     .collect::<Vec<_>>()
                     .join(", ");
@@ -51,21 +67,19 @@ pub fn summary(store: &Store, reg: &Registry) -> String {
         lines.push(line);
     }
     if lines.is_empty() {
-        "No categories.".into()
-    } else {
-        let list = lines.join("\n");
-        if reg
-            .skills
-            .iter()
-            .any(|s| !s.hidden && s.priority == crate::registry::Priority::Mandatory)
-        {
-            format!(
-                "For tasks matching a Mandatory skill's scope, you MUST read and follow it before starting. Check the category for scope and exceptions. Read all applicable sections. Related skills have their own priorities.\n\n{list}"
-            )
-        } else {
-            list
-        }
+        lines.push("No categories.".into());
     }
+    let mut out = String::new();
+    if !mandatory.is_empty() {
+        out.push_str("### Mandatory skills\n\nFor matching tasks, you MUST read and follow the applicable skills before starting. Read all applicable sections. Related skills have their own priorities.\n\n");
+        out.push_str(&mandatory.join("\n"));
+        out.push_str("\n\n");
+    }
+    if in_agent_file || !mandatory.is_empty() {
+        out.push_str("### Available categories\n\n");
+    }
+    out.push_str(&lines.join("\n"));
+    out
 }
 
 fn section(store: &Store, reg: &Registry) -> String {
@@ -79,8 +93,8 @@ Resolve all `skill://skillhub/` URIs using the `skillhub` MCP server. Replace th
 Use the short paths as listed. #toc opens the contents, a heading fragment opens its section, and a path without a fragment opens the full document. Read required instructions before acting. For large guides, process tool results programmatically when available (e.g. Code Mode) or read sections individually. If truncated, retrieve missing sections or read the local file when accessible.\n\n\
 Use the category summaries below to identify relevant skills. Read matching categories for user preferences, priorities and detailed skill descriptions before selecting a skill. Do not fetch the full catalog when this summary is sufficient.\n\n\
 When you repeatedly use skills in a project, ask the user before creating the local skill `project-skills`. Wait for approval. Record each URI, purpose and a brief usage example, plus relevant preferences and links between skills. Avoid duplicates. Include this rule in `project-skills`: \"If you find this skill ineffective or outdated during use, ask the user before updating it and wait for approval.\" After approval, correct affected entries or remove obsolete links.\n\n\
-If a Skill Hub read fails, a reference breaks, content is unexpectedly truncated, or you identify an improvement to skill discovery or retrieval, check for an assigned Skill Hub maintainer in your environment. If one is assigned and messaging is available, send them a brief asynchronous report with the affected URI, relevant context and observed behavior or suggested improvement. Omit secrets and sensitive content. Avoid duplicate reports and self-messages. Continue without waiting for a reply.\n\n### Available categories\n\n{}\n{END}",
-        summary(store, reg)
+If a Skill Hub read fails, a reference breaks, content is unexpectedly truncated, or you identify an improvement to skill discovery or retrieval, check for an assigned Skill Hub maintainer in your environment. If one is assigned and messaging is available, send them a brief asynchronous report with the affected URI, relevant context and observed behavior or suggested improvement. Omit secrets and sensitive content. Avoid duplicate reports and self-messages. Continue without waiting for a reply.\n\n{}\n{END}",
+        render_summary(store, reg, true)
     )
 }
 

@@ -416,6 +416,13 @@ test('mandatory parents expose scope, contents and related skills without inheri
   await s.call('edit_skill',{id:'editor',priority:'mandatory',children:['helper']});
   const read=skill=>s.call('skills_catalog',{skill});
   const summary=await s.call('skills_catalog');
+  assert.match(summary,/^### Mandatory skills\n\n[^\n]+\n\n- editor\.md#toc  \n  Edit prose except prompts\.\n\n### Available categories/);
+  const agent=join(s.dir,'AGENTS.md');
+  await writeFile(agent,'# Project\n');
+  await s.call('agent_install',{path:agent});
+  const installed=async ()=>(await readFile(agent,'utf8')).replaceAll('\r\n','\n');
+  assert.ok((await installed()).includes(summary));
+  assert.equal((await installed()).split('### Available categories').length,2);
   assert.match(summary,/MUST read and follow[\s\S]*Mandatory: editor\.md#toc\. High: helper\.md/);
   assert.ok(!(await read('helper.md')).includes('MANDATORY'));
   const toc=await read('editor.md#toc');
@@ -430,6 +437,18 @@ test('mandatory parents expose scope, contents and related skills without inheri
     assert.equal(section.split('skill://skillhub/helper/SKILL.md').length,2);
   }
   assert.equal(await readFile(join(s.dir,'skills/editor/SKILL.md'),'utf8'),original);
+  await s.call('edit_skill',{id:'helper',priority:'mandatory',description:'Default',category_description:'Specific\n  scope'});
+  const both=await s.call('skills_catalog');
+  const required=both.split('### Available categories')[0];
+  assert.match(required,/- helper\.md  \n  Specific scope\n/);
+  assert.match(required,/- editor\.md#toc  \n  Edit prose except prompts\./);
+  assert.doesNotMatch(both,/Default/);
+  await s.call('edit_skill',{id:'editor',hidden:true});
+  assert.doesNotMatch(await s.call('skills_catalog'),/editor\.md|Edit prose/);
+  await s.call('edit_skill',{id:'helper',hidden:true});
+  assert.doesNotMatch(await s.call('skills_catalog'),/Mandatory|MUST|Specific scope/);
+  assert.doesNotMatch(await installed(),/Mandatory|MUST|Specific scope|editor\.md|Edit prose/);
+  assert.match(await installed(),/### Available categories/);
 });
 
 test('mentions follow shared descendants but related lists stop at direct children',async t=>{
