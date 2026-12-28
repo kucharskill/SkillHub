@@ -54,13 +54,9 @@ fn render_summary(store: &Store, reg: &Registry, in_agent_file: bool) -> String 
                 let aliases = group
                     .iter()
                     .map(|s| {
-                        let path = s.link(store, Some(reg)).short;
-                        let names = reg.child_names(s);
-                        if names.is_empty() {
-                            path
-                        } else {
-                            format!("{path} ({names})")
-                        }
+                        let mut path = s.link(store, Some(reg)).short;
+                        reg.append_child_names(&mut path, s);
+                        path
                     })
                     .collect::<Vec<_>>()
                     .join(", ");

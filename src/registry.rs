@@ -221,6 +221,12 @@ impl Registry {
             .collect::<Vec<_>>()
             .join(", ")
     }
+    pub fn append_child_names(&self, text: &mut String, parent: &Skill) {
+        let names = self.child_names(parent);
+        if !names.is_empty() {
+            text.push_str(&format!(" ({names})"));
+        }
+    }
     // Each native folder and the mandatory list get one entry per published id.
     pub fn published(&self) -> impl Iterator<Item = &Skill> {
         let mut seen = BTreeSet::new();
@@ -284,6 +290,7 @@ impl Registry {
                 link.uri,
                 child.priority.label()
             ));
+            self.append_child_names(&mut md, child);
             if let Some(desc) = child.description(store) {
                 md.push(' ');
                 md.push_str(&desc);

@@ -663,13 +663,15 @@ test('one graph drives shared, virtual and nested entries across all readers',as
   assert.doesNotMatch(summary,/orphan/);
   assert.match(await read('orphan.md'),/Private guide/);
   const first=await read('first.md');
+  assert.ok(first.includes('[group.md](skill://skillhub/group/SKILL.md) [Medium] (leaf) Group guide.'));
+  assert.ok(first.includes('[Mandatory] Leaf guide.'));
   assert.match(first,/^Content: Full document[\s\S]*Document size:[\s\S]*## Related skills\n/);
   assert.doesNotMatch(first,/Local (root|file)/);
   assert.equal(await read('first.md#skills'),await read('first.md#related-skills'));
   assert.equal(await read('group.md#related-skills-available-through-skill-hub'),await read('group.md#related-skills'));
   assert.equal(first,await s.call('skills_for_first'));
   assert.equal(first,await s.call('skills_read',{path:'skill://skillhub/categories/first.md'}));
-  assert.match(await read('second.md'),/first\/SKILL\.md/);
+  assert.match(await read('second.md'),/first\/SKILL\.md\) \[Medium\] \(leaf, group\)/);
   await s.call('skills_for_second',{},true);
   assert.match(await read('group.md'),/Related skills[\s\S]*leaf\/SKILL.md/);
   assert.match(await s.call('skills_read',{path:'skill://skillhub/categories/first.md#notes'}),/Read this/);
