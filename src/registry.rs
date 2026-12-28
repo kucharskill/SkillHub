@@ -184,6 +184,22 @@ impl Registry {
         Ok(r)
     }
 
+    // Resolve mentions through the whole graph, but list only direct children in related().
+    pub fn descendants<'a>(&'a self, parent: &'a Skill) -> BTreeSet<&'a str> {
+        let mut seen = BTreeSet::new();
+        if parent.children.is_empty() {
+            return seen;
+        }
+        let index: BTreeMap<_, _> = self.skills.iter().map(|s| (s.id.as_str(), s)).collect();
+        let mut pending: Vec<_> = parent.children.iter().collect();
+        while let Some(id) = pending.pop() {
+            if seen.insert(id.as_str()) {
+                pending.extend(&index[id.as_str()].children);
+            }
+        }
+        seen
+    }
+
     pub fn related(&self, store: &Store, parent: &Skill) -> String {
         if parent.children.is_empty() {
             return String::new();

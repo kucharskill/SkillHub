@@ -430,6 +430,27 @@ test('mandatory parents expose scope, contents and related skills without inheri
   assert.equal(await readFile(join(s.dir,'skills/editor/SKILL.md'),'utf8'),original);
 });
 
+test('mentions follow shared descendants but related lists stop at direct children',async t=>{
+  const s=await server(t,{skills:[]});
+  const graph={leaf:[],outside:[],middle:['leaf'],left:['middle'],right:['leaf'],root:['left','right']};
+  for(const [id,children] of Object.entries(graph)){
+    const base=join(s.dir,'skills',id);
+    await mkdir(base,{recursive:true});
+    const md=id==='leaf'?'# Long\n'+'a'.repeat(21000):'# Guide\nUse `$leaf` and /middle. Keep $outside.';
+    await writeFile(join(base,'SKILL.md'),md);
+    await s.call('add_skill',{id,children,category:id==='leaf'?'other':'demo',source:'./skills/'+id,hidden:id!=='root'});
+  }
+  const read=()=>s.call('skills_catalog',{skill:'root.md#guide'});
+  const [body,related]=(await read()).split('## Related skills available through Skill Hub');
+  const link='skill://skillhub/leaf/SKILL.md#toc';
+  assert.ok(body.includes(link)&&body.includes('skill://skillhub/middle/SKILL.md')&&body.includes('$outside'));
+  assert.ok(related.includes('left.md')&&related.includes('right.md')&&!related.includes('leaf.md')&&!related.includes('middle.md'));
+  await s.call('edit_skill',{id:'root',children:['left']});
+  assert.ok((await read()).includes(link));
+  await s.call('edit_skill',{id:'middle',children:[]});
+  assert.ok((await read()).includes('`$leaf`'));
+});
+
 test('related skills follow priority, allow shared hidden children and preserve the original',async t=>{
   const s=await server(t,{skills:[]});
   for(const id of ['parent','other','child','large']){

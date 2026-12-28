@@ -1,7 +1,7 @@
 use super::{Skill, Store};
 use crate::registry::Registry;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
 const LIMIT: usize = 20_000;
@@ -62,11 +62,10 @@ pub fn shortcut(input: &str) -> (&str, String) {
 
 // Match standalone mentions in prose and exact single-backtick spans only.
 // Leave qualified names, paths, escapes and existing Markdown links intact.
-pub(super) fn link_children(md: String, children: &[String]) -> String {
-    if children.is_empty() {
+pub(super) fn link_descendants(md: String, ids: &BTreeSet<&str>) -> String {
+    if ids.is_empty() {
         return md;
     }
-    let ids: HashSet<_> = children.iter().map(String::as_str).collect();
     let mut out = String::new();
     let mut cursor = 0;
     let mut skip_until = 0;
@@ -446,7 +445,7 @@ mod tests {
     }
     #[test]
     fn child_mentions() {
-        let convert = |md: &str| link_children(md.to_owned(), &["helper".into()]);
+        let convert = |md: &str| link_descendants(md.to_owned(), &BTreeSet::from(["helper"]));
         let link = "[helper](skill://skillhub/helper/SKILL.md)";
         assert_eq!(
             convert("$helper, /helper. (`$helper`) `/helper`"),
