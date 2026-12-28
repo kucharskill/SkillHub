@@ -188,7 +188,10 @@ mod tests {
         let (_, reg) = next.load().unwrap();
         let views = reg.views();
         assert_eq!(views["documents"].name, "My docs");
-        assert_eq!(views["documents"].description, "Skills for documents");
+        assert_eq!(
+            views["documents"].node.summary(&next),
+            "Skills for documents"
+        );
         assert!(
             views["documents"]
                 .node

@@ -5,7 +5,7 @@
       "source": "https://github.com/gokalpgecekusu/artcraft-skills.git",
       "entry": "wordcraft/SKILL.md",
       "priority": "high",
-      "category_description": "Edit Word documents, templates and tracked changes."
+      "description": "Edit Word documents, templates and tracked changes."
     },
     {
       "id": "pdfcraft",
@@ -19,7 +19,7 @@
       "source": "https://github.com/gokalpgecekusu/artcraft-skills.git",
       "entry": "artcraft/SKILL.md",
       "priority": "low",
-      "category_description": "Choose an ArtCraft app for other formats or workflows spanning multiple apps."
+      "description": "Choose an ArtCraft app for other formats or workflows spanning multiple apps."
     },
     {
       "id": "playwright-cli",

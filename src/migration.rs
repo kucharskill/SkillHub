@@ -77,5 +77,21 @@ pub fn normalize(raw: &mut Value) -> Result<bool, String> {
             items.push(group);
         }
     }
+    for item in items {
+        let fields = item.as_object_mut().ok_or("Expected a skill object")?;
+        if let Some(old) = fields.remove("category_description") {
+            changed = true;
+            // Preserve the effective description used by older releases.
+            if !old.is_null()
+                && !old
+                    .as_str()
+                    .ok_or("Invalid category_description")?
+                    .trim()
+                    .is_empty()
+            {
+                fields.insert("description".into(), old);
+            }
+        }
+    }
     Ok(changed)
 }

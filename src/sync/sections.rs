@@ -290,11 +290,7 @@ fn append_contents(
 
 const RULE: &str = "MANDATORY for tasks within this skill's scope. Read and follow all applicable sections before proceeding.";
 
-// Only enrich the returned Markdown. Keep source files and source line numbers intact.
-fn required_header(id: &str, md: &str) -> (String, usize) {
-    use serde_yaml_ng::{Mapping, Value};
-    let mut fields = Mapping::new();
-    let mut offset = 0;
+fn frontmatter(md: &str) -> Option<(serde_yaml_ng::Mapping, usize)> {
     let input = md.trim_start_matches('\u{feff}');
     if let Some((Event::Start(Tag::MetadataBlock(_)), span)) =
         parser(input).into_offset_iter().next()
@@ -304,27 +300,59 @@ fn required_header(id: &str, md: &str) -> (String, usize) {
             .split_once('\n')
             .and_then(|(_, rest)| rest.rsplit_once('\n'))
         {
-            if let Ok(map) = serde_yaml_ng::from_str::<Mapping>(yaml) {
-                fields = map;
-                offset = md.len() - input.len() + span.end;
-            } else {
-                return (format!("**{RULE}**\n\n"), 0);
-            }
+            return Some((
+                serde_yaml_ng::from_str(yaml).ok()?,
+                md.len() - input.len() + span.end,
+            ));
         }
     }
+    Some(Default::default())
+}
+
+fn description(fields: &serde_yaml_ng::Mapping) -> Option<&str> {
     fields
-        .entry("name".into())
-        .or_insert(Value::String(id.into()));
-    let desc = fields
-        .get("description")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let description = format!("{RULE} {desc}");
-    fields.insert("description".into(), description.trim_end().into());
-    fields.insert("priority".into(), "mandatory".into());
+        .get("description")?
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+}
+
+pub(crate) fn source_description(md: &str) -> Option<String> {
+    description(&frontmatter(md)?.0).map(str::to_owned)
+}
+
+// Only enrich the returned Markdown. Keep source files and source line numbers intact.
+fn document_header(md: &str, mandatory: Option<&str>, configured: Option<&str>) -> (String, usize) {
+    if mandatory.is_none() && configured.is_none() {
+        return Default::default();
+    }
+    let fallback = || {
+        (
+            mandatory
+                .map(|_| format!("**{RULE}**\n\n"))
+                .unwrap_or_default(),
+            0,
+        )
+    };
+    let Some((mut fields, offset)) = frontmatter(md) else {
+        return fallback();
+    };
+    if let Some(local) = configured {
+        if let Some(original) = description(&fields).filter(|s| s.trim() != local.trim()) {
+            fields.insert("source_description".into(), original.to_owned().into());
+        }
+        fields.insert("description".into(), local.into());
+    }
+    if let Some(id) = mandatory {
+        fields
+            .entry("name".into())
+            .or_insert(serde_yaml_ng::Value::String(id.into()));
+        let desc = format!("{RULE} {}", description(&fields).unwrap_or_default());
+        fields.insert("description".into(), desc.trim_end().into());
+        fields.insert("priority".into(), "mandatory".into());
+    }
     match serde_yaml_ng::to_string(&fields) {
         Ok(yaml) => (format!("---\n{yaml}---\n\n"), offset),
-        Err(_) => (format!("**{RULE}**\n\n"), 0),
+        Err(_) => fallback(),
     }
 }
 
@@ -351,13 +379,12 @@ pub(super) fn select(
     fragment: &str,
     md: String,
     mandatory: Option<&str>,
+    configured: Option<&str>,
     related: &str,
 ) -> Option<String> {
-    let (header, offset) = mandatory
-        .map(|id| required_header(id, &md))
-        .unwrap_or_default();
+    let (header, offset) = document_header(&md, mandatory, configured);
     if fragment.is_empty() {
-        return Some(if mandatory.is_some() {
+        return Some(if !header.is_empty() {
             format!("{header}{}", &md[offset..])
         } else {
             md
@@ -497,7 +524,7 @@ $helper
     #[test]
     fn mandatory_yaml() {
         let md = "\u{feff}---\r\nname: original\r\ndescription: >-\r\n  Keep exceptions.\r\npriority: low\r\n---\r\n# Intro\nBody";
-        let full = select("u", "", md.into(), Some("demo"), "").unwrap();
+        let full = select("u", "", md.into(), Some("demo"), None, "").unwrap();
         assert!(
             full.contains("priority: mandatory")
                 && full.contains("Keep exceptions.")
@@ -506,21 +533,21 @@ $helper
             "{full}"
         );
         assert!(full.ends_with("# Intro\nBody"));
-        let section = select("u", "intro", md.into(), Some("demo"), "").unwrap();
+        let section = select("u", "intro", md.into(), Some("demo"), None, "").unwrap();
         assert!(section.contains("[Intro](u#intro) **(current)**"));
     }
 
     #[test]
     fn headings_and_fragments() {
         let md = "---\nname: sample\n---\nIntro\n# TOC\n## A *B*\n### Child\nbody\n## A B\n## A B-1\n## Łódź\n~~~\n# example\n~~~";
-        let toc = select("u", "toc", md.into(), None, "").unwrap();
+        let toc = select("u", "toc", md.into(), None, None, "").unwrap();
         assert!(toc.contains("Intro") && !toc.contains("example"));
         for slug in ["toc-1", "a-b", "a-b-1", "a-b-1-1", "łódź"] {
             assert!(toc.contains(&format!("(u#{slug})")));
-            assert!(select("u", slug, md.into(), None, "").is_some());
+            assert!(select("u", slug, md.into(), None, None, "").is_some());
         }
         assert_eq!(
-            select("u", "a-b", md.into(), None, "").unwrap(),
+            select("u", "a-b", md.into(), None, None, "").unwrap(),
             "## A *B*\n### Child\nbody\n"
         );
         assert!(!large(&"a".repeat(22000)));

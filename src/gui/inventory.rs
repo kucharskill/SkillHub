@@ -29,7 +29,7 @@ fn load(profile: &Profile) -> io::Result<Inventory> {
                 id.to_owned(),
                 Category {
                     disabled: !v.tool,
-                    description: v.description,
+                    description: v.node.summary(&profile.store),
                     tools: Some(tools),
                 },
             )

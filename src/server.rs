@@ -12,7 +12,7 @@ fn tool(name: &str, description: &str, schema: Value) -> Tool {
         Arc::new(schema.as_object().unwrap().clone()),
     )
 }
-fn tools(reg: &Registry) -> Vec<Tool> {
+fn tools(reg: &Registry, store: &Store) -> Vec<Tool> {
     let empty = json!({"type":"object","properties":{},"additionalProperties":false});
     let id = json!({"type":"object","properties":{"id":{"type":"string"}},"required":["id"],"additionalProperties":false});
     let mut list = vec![
@@ -90,7 +90,7 @@ fn tools(reg: &Registry) -> Vec<Tool> {
                 &format!("skills_for_{key}"),
                 &format!(
                     "Discover skills and user preferences for {}. {} Pass listed paths or URIs to skills_read.",
-                    view.name, view.description
+                    view.name, view.node.summary(store)
                 ),
                 empty.clone(),
             ))
@@ -239,11 +239,13 @@ impl ServerHandler for Store {
         _: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
         let store = self.clone();
-        let (_, reg) = tokio::task::spawn_blocking(move || store.catalog())
-            .await
-            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
-            .map_err(|e| ErrorData::internal_error(e, None))?;
-        Ok(ListToolsResult::with_all_items(tools(&reg)))
+        let list = tokio::task::spawn_blocking(move || {
+            store.catalog().map(|(_, reg)| tools(&reg, &store))
+        })
+        .await
+        .map_err(|e| ErrorData::internal_error(e.to_string(), None))?
+        .map_err(|e| ErrorData::internal_error(e, None))?;
+        Ok(ListToolsResult::with_all_items(list))
     }
     async fn call_tool(
         &self,

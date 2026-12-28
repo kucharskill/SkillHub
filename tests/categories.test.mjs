@@ -227,7 +227,7 @@ test('category edits and removal preserve addressable skills',async t=>{
   await call('edit_skill',{id:'demo',priority:'hight'},true);
   await call('edit_skill',{id:'demo',entry:'../escape.md'},true);
   assert.equal(await readFile(config,'utf8'),before);
-  await call('edit_skill',{id:'demo',description:'Override',category_description:'In category'});
+  await call('edit_skill',{id:'demo',description:'In category'});
   assert.match(await call('skills_for_office-tools'),/In category/);
   await call('edit_category',{...category,children:[]});
   assert.doesNotMatch(await call('skills_for_office-tools'),/demo/);
@@ -497,6 +497,47 @@ test('short paths, contents and sections share one reader',async t=>{
   assert.equal(await readFile(join(pkg,'start.md'),'utf8'),md);
 });
 
+test('descriptions migrate once and retain distinct source text only on direct reads',async t=>{
+  const s=await server(t,{skills:[
+    {id:'office',type:'category',children:['demo','extra'],source:'./skills/office'},
+    {id:'demo',priority:'mandatory',source:'./skills/demo',description:'Old',category_description:'Local scope'},
+    {id:'extra',markdown:'More',description:'Keep',category_description:' '}
+  ]});
+  const config=JSON.parse(await readFile(s.config,'utf8'));
+  assert.doesNotMatch(JSON.stringify(config),/category_description/);
+  assert.equal(config.skills.find(x=>x.id==='demo').description,'Local scope');
+  assert.equal(config.skills.find(x=>x.id==='extra').description,'Keep');
+  const file=join(s.dir,'skills','demo','SKILL.md');
+  const original='---\nname: demo\ndescription: >-\n  Original scope\n---\n# Intro\nText';
+  for(const id of ['demo','office']){
+    const root=join(s.dir,'skills',id);
+    await mkdir(root,{recursive:true});
+    await writeFile(join(root,'SKILL.md'),id==='demo'?original:original.replace('Original scope','Office scope'));
+  }
+  const read=path=>s.call('skills_read',{path});
+  for(const text of [await s.call('skills_read'),await read('office.md')]){
+    assert.match(text,/Local scope/);
+    assert.match(text,/Office scope/);
+    assert.doesNotMatch(text,/Original scope/);
+  }
+  for(const suffix of ['','#toc','#intro']){
+    const text=await read('demo.md'+suffix);
+    assert.match(text,/description: MANDATORY.*Local scope/);
+    assert.match(text,/source_description: Original scope/);
+  }
+  const folder=join(s.dir,'native');
+  await mkdir(folder);
+  await s.call('agent_skills_install',{path:folder});
+  const copy=await readFile(join(folder,'demo','SKILL.md'),'utf8');
+  assert.match(copy.split('---')[1],/Local scope/);
+  assert.equal(copy.split('Original scope').length,2);
+  await s.call('edit_skill',{id:'demo',description:'Original scope',priority:'medium'});
+  assert.doesNotMatch(await read('demo.md'),/source_description:/);
+  await s.call('edit_skill',{id:'demo',description:null});
+  assert.match(await read('office.md'),/Original scope/);
+  assert.equal(await readFile(file,'utf8'),original);
+});
+
 test('mandatory parents expose scope, contents and related skills without inheritance',async t=>{
   const s=await server(t,{skills:[]});
   const original='---\nname: original\ndescription: Edit prose except prompts.\n---\n# Guide\n## First\n'+'a'.repeat(21000)+'\n## Last\nEnd\n';
@@ -530,7 +571,7 @@ test('mandatory parents expose scope, contents and related skills without inheri
     assert.equal(section.split('skill://skillhub/helper/SKILL.md').length,2);
   }
   assert.equal(await readFile(join(s.dir,'skills/editor/SKILL.md'),'utf8'),original);
-  await s.call('edit_skill',{id:'helper',priority:'mandatory',description:'Default',category_description:'Specific\n  scope'});
+  await s.call('edit_skill',{id:'helper',priority:'mandatory',description:'Specific\n  scope'});
   const both=await s.call('skills_read');
   const required=both.split('### Available categories')[0];
   assert.match(required,/- helper\.md  \n  Specific scope\n/);

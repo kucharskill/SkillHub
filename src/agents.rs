@@ -45,7 +45,7 @@ fn render_summary(store: &Store, reg: &Registry, in_agent_file: bool) -> String 
         let mut line = format!(
             "- [{name}]({})  \n  {}",
             v.node.link(store, Some(reg)).uri,
-            inline(&v.description)
+            inline(&v.node.summary(store))
         );
         let groups = v
             .skills

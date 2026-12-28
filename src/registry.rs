@@ -67,7 +67,6 @@ pub struct Skill {
     #[serde(default)]
     pub children: Vec<String>,
     description: Option<String>,
-    category_description: Option<String>,
 
     #[serde(default)]
     pub priority: Priority,
@@ -105,7 +104,6 @@ pub fn valid_path(path: &str) -> bool {
 
 pub struct View<'a> {
     pub name: String,
-    pub description: String,
     pub node: &'a Skill,
     pub tool: bool,
     pub skills: Vec<&'a Skill>,
@@ -323,7 +321,6 @@ impl Registry {
                     s.key(),
                     View {
                         name: s.title(),
-                        description: s.summary(),
                         node: s,
                         tool: s.tool.unwrap_or(true),
                         skills: self.children(s),
@@ -356,11 +353,10 @@ impl Skill {
         })
     }
     pub(crate) fn configured_description(&self) -> Option<&str> {
-        text(&self.category_description).or_else(|| text(&self.description))
+        text(&self.description)
     }
-    pub fn summary(&self) -> String {
-        self.configured_description()
-            .map(String::from)
+    pub fn summary(&self, store: &Store) -> String {
+        self.description(store)
             .unwrap_or_else(|| format!("Skills for {}", self.key().replace('-', " ")))
     }
     pub fn uri(&self) -> String {
@@ -393,17 +389,11 @@ impl Skill {
         }
     }
     pub fn description(&self, store: &Store) -> Option<String> {
-        if self.is_category() {
-            return Some(self.summary());
-        }
         self.configured_description().map(String::from).or_else(|| {
-            let md = self.read(store, "SKILL.md")?.replace("\r\n", "\n");
-            let (header, _) = md
-                .trim_start_matches('\u{feff}')
-                .strip_prefix("---\n")?
-                .split_once("\n---")?;
-            let fields: Value = serde_yaml_ng::from_str(header).ok()?;
-            Some(fields["description"].as_str()?.to_owned())
+            if self.source.is_empty() {
+                return None;
+            }
+            crate::sync::sections::source_description(&self.read(store, "SKILL.md")?)
         })
     }
 }

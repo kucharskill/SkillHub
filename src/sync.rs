@@ -229,13 +229,6 @@ fn load_document(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option
             target.priority.label(),
             target.uri()
         ));
-        // Virtual guides already include their configured summary.
-        if !target.source.is_empty()
-            && let Some(text) = target.configured_description()
-        {
-            intro.push_str(text);
-            intro.push_str("\n\n");
-        }
         intro.push_str(&body);
         return Some(intro);
     }
@@ -284,6 +277,11 @@ fn load_direct(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option<S
             fragment,
             rendered,
             mandatory.then_some(s.id.as_str()),
+            if entry && !s.source.is_empty() {
+                s.configured_description()
+            } else {
+                None
+            },
             &related,
         )?;
         if preview {
@@ -299,7 +297,7 @@ fn load_direct(store: &Store, s: &Skill, path: &str, mode: Mode<'_>) -> Option<S
         if raw != "SKILL.md" {
             return None;
         }
-        let mut md = format!("# {}\n\n{}", s.title(), s.summary());
+        let mut md = format!("# {}\n\n{}", s.title(), s.summary(store));
         if let Some(guide) = s.markdown.as_deref().filter(|s| !s.trim().is_empty()) {
             md.push_str("\n\n");
             md.push_str(guide)
