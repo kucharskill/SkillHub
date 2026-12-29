@@ -146,7 +146,7 @@ impl Copies {
             visible: BTreeSet::new(),
             ready: Vec::new(),
         };
-        for s in reg.published() {
+        for s in reg.published().filter(|s| !s.hidden) {
             copies.visible.insert(s.id.clone());
             if let Some(md) = copy(store, reg, s) {
                 copies.ready.push((s.id.clone(), md));

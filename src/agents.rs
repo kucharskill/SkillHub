@@ -47,9 +47,6 @@ fn render_summary(store: &Store, reg: &Registry, in_agent_file: bool) -> String 
             v.node.link(store, Some(reg)).uri,
             inline(&v.node.summary(store))
         );
-        if !v.hidden_children.is_empty() {
-            line.push_str(&format!(" ({})", v.hidden_children));
-        }
         let groups = v
             .skills
             .chunk_by(|a, b| a.priority == b.priority)

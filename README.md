@@ -58,7 +58,7 @@ Each entry in the `skills` array has a unique ID. Omit `type` for a regular skil
 
 Use `edit_skill` to replace a parent's `children` list or set an entry's priority to `mandatory`, `high`, `medium` (default) or `low`. Removing a skill from every category keeps it readable through its URI and parent guides. Use `get_skill` to inspect its settings. Before calling `delete_skill`, remove references from other guides. Deleting a category leaves its children registered. The category tools `add_category`, `edit_category` and `delete_category` operate on the same entries.
 
-To keep a guide in its parents without publishing a separate native copy, call `edit_skill` with `{"id":"demo","hidden":true}`. Each parent still lists the guide in Related skills. Its name appears in parentheses in the summary, and its URI still works. The flag applies across all parents. Set it to `false` to restore normal publication. A hidden category also loses its dedicated tool. Hiding an entry does not restrict access.
+To keep a guide in its parents without publishing a separate native copy, call `edit_skill` with `{"id":"demo","hidden":true}`. The flag applies across all parents. It only controls the native copy. The guide keeps its priority, links and place in the catalog. Set `hidden` to `false` to restore the copy. If you previously used `hidden` to disable a category tool, set `tool` to `false` instead.
 
 ### Add local guidance to a skill or category
 
@@ -96,7 +96,7 @@ After upgrading from a Markdown-only snapshot, call `update` once or wait for th
 
 ## Keep a short catalog in agent instructions
 
-Create or choose an existing UTF-8 Markdown file. Call `agent_install` with its absolute path, for example `{"path":"C:/Work/AGENTS.md"}`. This grants Skill Hub permission to keep one section between `<!-- SKILLHUB_START -->` and `<!-- SKILLHUB_END -->` current. Both this section and `skills_read({})` show visible mandatory skills with their descriptions above the categories. Each category lists short paths by priority, with direct children in parentheses, for example `demo.md (helper)`. The instructions tell agents to ask before creating a local `project-skills` skill for recurring tasks. The skill stores brief usage notes and must tell agents to ask for approval before revising guidance they find ineffective or outdated during use. Full skill descriptions and category instructions are available on demand.
+Create or choose an existing UTF-8 Markdown file. Call `agent_install` with its absolute path, for example `{"path":"C:/Work/AGENTS.md"}`. This grants Skill Hub permission to keep one section between `<!-- SKILLHUB_START -->` and `<!-- SKILLHUB_END -->` current. Both this section and `skills_read({})` show mandatory skills from the catalog with their descriptions above the categories. Each category lists all its guides by priority, including hidden ones. Each short path can include the guide's children in parentheses, for example `demo.md (helper)`. The instructions tell agents to ask before creating a local `project-skills` skill for recurring tasks. The skill stores brief usage notes and must tell agents to ask for approval before revising guidance they find ineffective or outdated during use. Full skill descriptions and category instructions are available on demand.
 
 The `agentFiles` array stores the supplied paths. Skill Hub watches `skill-hub.json` while running. Five seconds after the last edit, it refreshes registered sections automatically, including when an editor replaces the file or an MCP tool saves it. No catalog request is needed. Invalid settings leave the last applied catalog and sections available until you fix the file. Skill Hub also refreshes sections at startup and after source updates. Skill Hub silently skips missing files and resumes updates on the next refresh after a file returns to its registered path. It does not search for moved files, recreate them or follow filesystem links. To stop updates, remove the path from the array. To register a moved file, call `agent_install` again with the new path.
 
@@ -108,7 +108,7 @@ Some agents choose skills from their own skills folder and overlook the catalog 
 {"path":"C:/Users/me/.codex/skills"}
 ```
 
-For Claude Code, use `C:/Users/me/.claude/skills`. Each visible category and each of its visible direct children appears once as `<skill>/SKILL.md` with its name, a one-sentence description, the full guide and links to related skills. A description also names direct children, for example `Also includes: helper.` The agent can read the guide directly and opens linked skills through Skill Hub.
+For Claude Code, use `C:/Users/me/.claude/skills`. Skill Hub writes one copy per category or direct child with `hidden` omitted or set to `false` as `<skill>/SKILL.md` with its name, a one-sentence description, the full guide and links to related skills. A description names direct children regardless of visibility, for example `Also includes: helper.` The agent can read the guide directly and opens linked skills through Skill Hub.
 
 Skill Hub updates the copies at startup, after settings change and after source updates. Hiding or deleting a skill removes its copy. Your own skills stay unchanged, including one that has the same name as a Skill Hub entry. In that case, Skill Hub reports the conflict and skips the entry.
 

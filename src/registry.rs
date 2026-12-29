@@ -62,7 +62,7 @@ pub struct Skill {
     /// Stable category route when the original id conflicts with a skill.
     pub route: Option<String>,
     pub tool: Option<bool>,
-    /// Keep links and parent descriptions, but omit standalone listings and native copies.
+    /// Skip the standalone native copy. Catalog entries and links stay available.
     #[serde(default)]
     pub hidden: bool,
     pub markdown: Option<String>,
@@ -117,7 +117,6 @@ pub fn valid_path(path: &str) -> bool {
 }
 
 pub struct View<'a> {
-    pub hidden_children: String,
     pub name: String,
     pub node: &'a Skill,
     pub tool: bool,
@@ -228,31 +227,23 @@ impl Registry {
         children.sort_by_key(|s| s.priority);
         children
     }
-    // Keep the related list when a category links to a hidden guide.
     pub fn content_chain<'a>(&'a self, start: &'a Skill) -> Vec<&'a Skill> {
         let mut chain = vec![start];
         let mut node = start;
         while node.is_category()
             && let [id] = node.children.as_slice()
         {
-            let child = self
+            node = self
                 .skills
                 .iter()
                 .find(|s| s.id == *id)
                 .expect("validated child");
-            if child.hidden {
-                break;
-            }
-            node = child;
             chain.push(node);
         }
         chain
     }
     pub fn child_names(&self, parent: &Skill) -> String {
-        Self::names(self.children(parent))
-    }
-    fn names(children: Vec<&Skill>) -> String {
-        children
+        self.children(parent)
             .into_iter()
             .map(|s| s.id.as_str())
             .collect::<Vec<_>>()
@@ -337,18 +328,15 @@ impl Registry {
     pub fn views(&self) -> BTreeMap<&str, View<'_>> {
         self.skills
             .iter()
-            .filter(|s| s.is_category() && !s.hidden)
+            .filter(|s| s.is_category())
             .map(|s| {
-                let (hidden_children, skills) =
-                    self.children(s).into_iter().partition(|c| c.hidden);
                 (
                     s.key(),
                     View {
                         name: s.title(),
                         node: s,
                         tool: s.tool.unwrap_or(true),
-                        skills,
-                        hidden_children: Self::names(hidden_children),
+                        skills: self.children(s),
                     },
                 )
             })
