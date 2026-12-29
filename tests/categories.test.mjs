@@ -343,8 +343,8 @@ test('agent files preserve user text and resume updates at the registered path',
   assert.doesNotMatch(data,/demo\/SKILL\.md/);
   assert.ok(data.includes('Treat native skills and Skill Hub as one catalog. Skills marked `source: skillhub` are maintained local copies. Read either copy once.'));
   assert.doesNotMatch(data,/prefer matching Skill Hub skills over native skills/i);
-  assert.match(data,/ask the user before creating the local skill `project-skills`\. Wait for approval\./);
-  assert.ok(data.includes('Include this rule in `project-skills`: "If you find this skill ineffective or outdated during use, ask the user before updating it and wait for approval."'));
+  assert.ok(data.includes("After successful, useful skill use, MUST ask to add it to `project-skills` if missing. Use concise bullets: name, URI, scope and a real example or usage conditions. Include in the skill: \"Propose updating or removing unavailable, unused, outdated or conflicting entries.\" Always await approval before changes."));
+  assert.doesNotMatch(data,/When you repeatedly use skills/);
   assert.doesNotMatch(data,/SKILLS\.md/);
   assert.match(data,/assigned Skill Hub maintainer.*messaging is available.*affected URI/);
   assert.match(data,/Omit secrets.*self-messages.*without waiting for a reply/);
@@ -581,7 +581,7 @@ test('mandatory parents expose scope, contents and related skills without inheri
   assert.doesNotMatch(await s.call('skills_read'),/editor\.md|Edit prose/);
   await s.call('edit_category',{id:'demo',children:[]});
   assert.doesNotMatch(await s.call('skills_read'),/Mandatory|MUST|Specific scope/);
-  await eventually(async()=>assert.doesNotMatch(await installed(),/Mandatory|MUST|Specific scope|editor\.md|Edit prose/));
+  await eventually(async()=>assert.doesNotMatch(await installed(),/Mandatory|MUST read and follow|Specific scope|editor\.md|Edit prose/));
   assert.match(await installed(),/### Available categories/);
 });
 

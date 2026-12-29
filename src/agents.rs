@@ -92,7 +92,7 @@ Use `skills_read` on the `skillhub` MCP server with the listed path or URI.\n\n\
 - `skills_read({{\"path\":\"documents.md\"}})`\n\
 - `skills_read({{\"path\":\"skill://skillhub/wordcraft/SKILL.md#toc\"}})`\n\n\
 Read all applicable sections before acting. If truncated, retrieve missing sections or read the local file.\n\n\
-When you repeatedly use skills in a project, ask the user before creating the local skill `project-skills`. Wait for approval. Record each URI, purpose and a brief usage example, plus relevant preferences and links between skills. Avoid duplicates. Include this rule in `project-skills`: \"If you find this skill ineffective or outdated during use, ask the user before updating it and wait for approval.\" After approval, correct affected entries or remove obsolete links.\n\n\
+After successful, useful skill use, MUST ask to add it to `project-skills` if missing. Use concise bullets: name, URI, scope and a real example or usage conditions. Include in the skill: \"Propose updating or removing unavailable, unused, outdated or conflicting entries.\" Always await approval before changes.\n\n\
 If a Skill Hub read fails, a reference breaks, content is unexpectedly truncated, or you identify an improvement to skill discovery or retrieval, check for an assigned Skill Hub maintainer in your environment. If one is assigned and messaging is available, send them a brief asynchronous report with the affected URI, relevant context and observed behavior or suggested improvement. Omit secrets and sensitive content. Avoid duplicate reports and self-messages. Continue without waiting for a reply.\n\n{}\n{END}",
         render_summary(store, reg, true)
     )
