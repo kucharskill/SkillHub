@@ -103,8 +103,8 @@ impl Store {
             .ok_or("Expected a skills list")?;
         if kind == "category" {
             args["type"] = json!("category");
-            if let Some(view) = cfg.views().get(id.as_str()) {
-                args["id"] = json!(view.node.id);
+            if let Some(category) = cfg.skills.iter().find(|s| s.is_category() && s.key() == id) {
+                args["id"] = json!(category.id);
             } else if action != "add" {
                 return Err("Unknown category".into());
             }
@@ -115,8 +115,8 @@ impl Store {
             ("add", None) => items.push(args),
             ("add", Some(_)) => return Err("Duplicate skill id".into()),
             ("edit", Some(i)) => {
-                if args.get("hidden").is_some() || args.get("category").is_some() {
-                    return Err("Edit category children to change visibility".into());
+                if args.get("category").is_some() {
+                    return Err("Edit category children to change membership".into());
                 }
                 patch(&mut items[i], args)
             }

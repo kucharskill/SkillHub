@@ -58,6 +58,8 @@ Each entry in the `skills` array has a unique ID. Omit `type` for a regular skil
 
 Use `edit_skill` to replace a parent's `children` list or set an entry's priority to `mandatory`, `high`, `medium` (default) or `low`. Removing a skill from every category keeps it readable through its URI and parent guides. Use `get_skill` to inspect its settings. Before calling `delete_skill`, remove references from other guides. Deleting a category leaves its children registered. The category tools `add_category`, `edit_category` and `delete_category` operate on the same entries.
 
+To keep a guide in its parents without publishing a separate native copy, call `edit_skill` with `{"id":"demo","hidden":true}`. Each parent still lists the guide in Related skills. Its name appears in parentheses in the summary, and its URI still works. The flag applies across all parents. Set it to `false` to restore normal publication. A hidden category also loses its dedicated tool. Hiding an entry does not restrict access.
+
 ### Add local guidance to a skill or category
 
 Set `prepend` to a Markdown string or point it to a UTF-8 Markdown file under `./skills/` beside `skill-hub.json`. For example, pass either of these changes to `edit_skill`.
@@ -74,7 +76,7 @@ The guidance appears after any YAML frontmatter in full guides, tables of conten
 
 ### Upgrading an existing catalog
 
-Back up `skill-hub.json` before upgrading. At startup Skill Hub converts the old `categories`, `category` and `hidden` settings into category entries with explicit children. Previously hidden entries remain unlisted. If a category shares a skill's ID, the category gets a `category-` prefix and keeps its original URI and tool name through `route`. Update scripts that edit visibility to change the category's `children` list. Reconnect clients that cache tool schemas. To downgrade, restore the previous executable and configuration together.
+Back up `skill-hub.json` before upgrading. At startup Skill Hub converts the old `categories`, `category` and `hidden` settings into category entries with explicit children. Previously hidden entries remain unlisted. If a category shares a skill's ID, the category gets a `category-` prefix and keeps its original URI and tool name through `route`. Use `children` for membership and `hidden` for visibility. Reconnect clients that cache tool schemas. To downgrade, restore the previous executable and configuration together.
 
 ## Sync sources
 
@@ -106,7 +108,7 @@ Some agents choose skills from their own skills folder and overlook the catalog 
 {"path":"C:/Users/me/.codex/skills"}
 ```
 
-For Claude Code, use `C:/Users/me/.claude/skills`. Each category and each of its direct children appears once as `<skill>/SKILL.md` with its name, a one-sentence description, the full guide and links to related skills. A description also names direct children, for example `Also includes: helper.` The agent can read the guide directly and opens linked skills through Skill Hub.
+For Claude Code, use `C:/Users/me/.claude/skills`. Each visible category and each of its visible direct children appears once as `<skill>/SKILL.md` with its name, a one-sentence description, the full guide and links to related skills. A description also names direct children, for example `Also includes: helper.` The agent can read the guide directly and opens linked skills through Skill Hub.
 
 Skill Hub updates the copies at startup, after settings change and after source updates. Hiding or deleting a skill removes its copy. Your own skills stay unchanged, including one that has the same name as a Skill Hub entry. In that case, Skill Hub reports the conflict and skips the entry.
 

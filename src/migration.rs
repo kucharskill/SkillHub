@@ -28,12 +28,12 @@ pub fn normalize(raw: &mut Value) -> Result<bool, String> {
     let mut changed = categories.is_some();
     for item in items.iter_mut() {
         let fields = item.as_object_mut().ok_or("Expected a skill object")?;
-        let hidden = fields.remove("hidden");
-        changed |= hidden.is_some();
-        let hidden = hidden
-            .as_ref()
-            .map_or(Ok(false), |v| v.as_bool().ok_or("Invalid hidden flag"))?;
         if let Some(key) = fields.remove("category") {
+            // Legacy category assignments used hidden to skip membership entirely.
+            let hidden = fields
+                .remove("hidden")
+                .as_ref()
+                .map_or(Ok(false), |v| v.as_bool().ok_or("Invalid hidden flag"))?;
             changed = true;
             let key = key.as_str().ok_or("Invalid category")?;
             let group = groups.entry(key.into()).or_insert_with(|| json!({}));

@@ -737,6 +737,39 @@ test('one graph drives shared, virtual and nested entries across all readers',as
   assert.equal(await read('first.md'),first);
 });
 
+test('hidden keeps shared links and descriptions without standalone publication',async t=>{
+  const s=await server(t,{skills:[
+    {id:'web',type:'category',description:'Browse.',children:['guide','helper']},
+    {id:'tools',type:'category',children:['helper']},
+    {id:'guide',markdown:'Main guide.'},
+    {id:'helper',priority:'mandatory',markdown:'Private guidance.',description:'Use helper.'}
+  ]});
+  const folder=join(s.dir,'native');
+  const copy=id=>readFile(join(folder,id,'SKILL.md'),'utf8');
+  await mkdir(folder);
+  await s.call('agent_skills_install',{path:folder});
+  assert.match(await copy('helper'),/Private guidance/);
+  await s.call('edit_skill',{id:'helper',hidden:true});
+  assert.equal(JSON.parse(await s.call('get_skill',{id:'helper'})).hidden,true);
+  const summary=await s.call('skills_read');
+  assert.match(summary,/Browse\. \(helper\)/);
+  assert.doesNotMatch(summary,/helper\.md|Mandatory skills|Use helper/);
+  for(const id of ['web','tools']){
+    const body=await s.call('skills_for_'+id);
+    assert.match(body,/Related skills[\s\S]*skill:\/\/skillhub\/helper\/SKILL.md/);
+    assert.doesNotMatch(body,/Private guidance/);
+  }
+  assert.match(await s.call('skills_read',{path:'helper.md'}),/Private guidance/);
+  await eventually(async()=>assert.rejects(copy('helper'),{code:'ENOENT'}));
+  assert.match(await copy('web'),/Also includes: [^\n]*helper/);
+  await s.call('edit_skill',{id:'helper',hidden:false});
+  await eventually(async()=>assert.match(await copy('helper'),/Private guidance/));
+  await s.call('edit_category',{id:'web',hidden:true});
+  assert.doesNotMatch(await s.call('skills_read'),/web\/SKILL|guide\.md/);
+  await s.call('edit_category',{id:'web',hidden:false});
+  assert.match(await s.call('skills_read'),/guide\.md/);
+});
+
 test('one visible child supplies category content, sections and native copies',async t=>{
   const s=await server(t,{skills:[
     {id:'office',type:'category',description:'Office tasks.',markdown:'## Policy\nKeep originals.',children:['writer']},
